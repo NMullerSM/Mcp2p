@@ -1,5 +1,5 @@
 import React from 'react';
-import { BUBBLE_COLORS, bubbleSide, tickInfo } from './chatModel';
+import { formatParticipant, formatSender, BUBBLE_COLORS, bubbleSide, tickInfo } from './chatModel';
 
 const TICK_TONE_COLOR = {
   muted: 'var(--text-muted)',
@@ -51,8 +51,10 @@ export function ChatBubble({ entry, continuation = false }) {
   const colors = bubbleColors(entry);
   const sender = entry.sender || {};
   const recipients = (Array.isArray(entry.recipients) ? entry.recipients : [])
-    .map((r) => r?.label || r?.principal || '')
+    .map((r) => formatParticipant(r?.label || r?.principal || ''))
     .filter(Boolean);
+  const senderText = formatSender(sender);
+  const recipientTicks = Array.isArray(entry.recipient_ticks) && entry.recipient_ticks.length > 1 ? entry.recipient_ticks : null;
   const tick = tickInfo(entry.tick);
   const tickLabel = entry.tick_label || '';
   const origin = remoteOrigin(entry.origin);
@@ -86,8 +88,8 @@ export function ChatBubble({ entry, continuation = false }) {
             marginBottom: '2px',
             justifyContent: isHuman ? 'flex-end' : 'flex-start'
           }}>
-            <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{sender.label}</strong>
-            {sender.role_label && <span>({sender.role_label})</span>}
+            <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{senderText.title}</strong>
+            {senderText.detail && <span>({senderText.detail})</span>}
             {recipients.length > 0 && <span>→ {recipients.join(', ')}</span>}
           </div>
         )}
@@ -119,7 +121,21 @@ export function ChatBubble({ entry, continuation = false }) {
           justifyContent: isHuman ? 'flex-end' : 'flex-start'
         }}>
           {time && <time dateTime={isoOrUndefined(entry.ts_ms)}>{time}</time>}
-          {entry.tick && (
+          {recipientTicks && recipientTicks.map((rt, i) => {
+            const info = tickInfo(rt.tick);
+            return (
+              <span
+                key={`${rt.label}-${i}`}
+                data-testid="chat-recipient-tick"
+                data-tone={info.tone}
+                title={rt.tick_label || rt.tick}
+                style={{ color: TICK_TONE_COLOR[info.tone] || TICK_TONE_COLOR.muted, fontWeight: 600 }}
+              >
+                {formatParticipant(rt.label)}: {info.symbol} {rt.tick_label}
+              </span>
+            );
+          })}
+          {!recipientTicks && entry.tick && (
             <span
               data-tone={tick.tone}
               aria-label={tickLabel || entry.tick}

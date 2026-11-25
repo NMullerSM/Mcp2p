@@ -145,11 +145,25 @@ describe('ChatDock: panel', () => {
   it('un canal no disponible va marcado como deshabilitado y con su motivo visible', async () => {
     render(<ChatDock api={makeApi()} projectUuid="p1" />);
     fireEvent.click(await screen.findByRole('button', { name: /Abrir chat/ }));
+    expect(screen.queryByTestId('chat-channel-node_devs')).toBeNull(); // los canales viven en la ayuda, plegada por defecto
+    fireEvent.click(await screen.findByRole('button', { name: /Canales y destinos/ }));
     const off = await screen.findByTestId('chat-channel-node_devs');
     expect(off.getAttribute('aria-disabled')).toBe('true');
     expect(off.getAttribute('title')).toBe('Sin nodos remotos conectados');
     expect(screen.getByText('Nodos remotos: Sin nodos remotos conectados')).toBeTruthy();
     expect(screen.getByTestId('chat-channel-agent').getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('el chat se puede ampliar a pantalla completa y volver al panel lateral', async () => {
+    render(<ChatDock api={makeApi()} projectUuid="p1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir chat/ }));
+    const panel = await screen.findByTestId('chat-dock-panel');
+    expect(panel.getAttribute('data-fullscreen')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: /Pantalla completa/ }));
+    expect(screen.getByTestId('chat-dock-panel').getAttribute('data-fullscreen')).toBe('true');
+    expect(screen.getByTestId('chat-dock-panel').style.left).toBe('0px');
+    fireEvent.click(screen.getByRole('button', { name: /Salir de pantalla completa/ }));
+    expect(screen.getByTestId('chat-dock-panel').getAttribute('data-fullscreen')).toBe('false');
   });
 
   it('las pestañas extra son tabs y muestran su propio contenido', async () => {

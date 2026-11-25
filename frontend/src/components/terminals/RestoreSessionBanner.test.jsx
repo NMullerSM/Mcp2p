@@ -102,4 +102,23 @@ describe('RestoreSessionBanner', () => {
     expect((await screen.findByTestId('restore-session-feedback')).textContent).toContain('Sin sitio');
     expect(screen.getByTestId('restore-session-banner')).toBeTruthy();
   });
+  it('cancel_button_is_active_while_restoring_and_stops_the_job', async () => {
+    const api = makeApi();
+    let finish;
+    api.pty_restore_session = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    api.pty_cancel_restore = vi.fn(async () => {
+      finish({ success: true, cancelled: true, closed: ['pane_1'], results: [{ pane_slot: 'pane_1', ok: false, code: 'RESTORE_CANCELLED' }] });
+      return { success: true, running: true };
+    });
+    render(<RestoreSessionBanner api={api} projectUuid="p1" />);
+    fireEvent.click(await screen.findByTestId('restore-session-confirm'));
+    const cancel = await screen.findByTestId('restore-session-cancel'); // durante la restauración «Ahora no» pasa a «Cancelar»
+    expect(cancel.disabled).toBe(false);
+    fireEvent.click(cancel);
+    await waitFor(() => expect(api.pty_cancel_restore).toHaveBeenCalledWith('p1'));
+    expect((await screen.findByTestId('restore-session-feedback')).textContent).toContain('cancelada');
+    // No se da por restaurada: la oferta sigue ahí para reintentar.
+    expect(screen.getByTestId('restore-session-banner')).toBeTruthy();
+    expect(screen.getByTestId('restore-session-confirm').disabled).toBe(false);
+  });
 });

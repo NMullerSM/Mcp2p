@@ -3,6 +3,7 @@ import { createPanePoller } from './panePoller';
 import {
   acquireTerminal,
   getTerminalEntry,
+  noteTerminalOutput,
   writeTerminalNotice
 } from './terminalRegistry';
 import {
@@ -310,6 +311,7 @@ export function useMatrixState({ api, project, searchQuery = '', active = true }
       if (typeof res.next_seq === 'number') entry.nextSeq = res.next_seq;
       if (res.truncated) writeTerminalNotice(entry, 'salida anterior truncada del buffer');
       if (res.text) {
+        noteTerminalOutput(entry, res.text.length);
         entry.term.write(res.text);
         entry.lastActivityAt = Date.now();
       }

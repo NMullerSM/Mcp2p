@@ -136,3 +136,7 @@ def test_agy_settings_and_opencode_plugin_source() -> None:
     assert "/hooks/v1/opencode.event" in src_js
     assert "MCP2P_HUB_URL" in src_js
     assert "MCP2P_SESSION_TOKEN" in src_js
+    # Estado exacto de OpenCode (hotfix 2026-11-24): inicio/fin de turno, creación de sesión y aviso de arranque.
+    assert "session.created" in src_js
+    assert "session.status.${status}" in src_js
+    assert "mcp2p.plugin.ready" in src_js

@@ -605,6 +605,100 @@ def test_restore_spawns_in_order_with_stagger(tmp_path: Path, monkeypatch: pytes
 
 
 # ---------------------------------------------------------------------------
+# 5b. Restauración cancelable (hotfix 2026-11-24)
+# ---------------------------------------------------------------------------
+
+
+def _shell_catalog(tmp_path: Path) -> CliCatalogService:
+    sh_bin = _make_exec(tmp_path, "sh")
+    cat_path = _make_catalog_file(
+        tmp_path, [_cli_entry("custom_shell", sh_bin, kind="shell", resume_argv=[], resume_verified=True)]
+    )
+    return CliCatalogService(
+        repo_catalog_path=cat_path,
+        include_user_catalog=False,
+        which=lambda name: {"sh": sh_bin}.get(name),
+        platform="linux",
+        environ={"SHELL": sh_bin},
+    )
+
+
+def _seed_three_shells(bridge: Any, tmp_path: Path, proj: str) -> None:
+    repo = ApplicationFactory.terminal_session_service(bridge.core_kernel)._repo
+    for position, slot in enumerate(("pane_1", "pane_2", "pane_3"), start=1):
+        repo.upsert(
+            project_uuid=proj, pane_slot=slot, cli_id="custom_shell", cwd=str(tmp_path / "repo"),
+            position=position, state="closed_by_app",
+        )
+    repo.snapshot_set(proj, closed_cleanly=True, app_version="2.0.2")
+
+
+def test_restore_can_be_cancelled_between_spawns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bridge, term, proj = _build_bridge(tmp_path, monkeypatch, catalog_service=_shell_catalog(tmp_path))
+    try:
+        _seed_three_shells(bridge, tmp_path, proj)
+        orig_spawn = term.spawn_session
+        cancelled: List[Dict[str, Any]] = []
+
+        def _spawn_then_cancel(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+            res = orig_spawn(*args, **kwargs)
+            if not cancelled:  # el usuario pulsa «Cancelar» justo después de abrirse el primer panel
+                cancelled.append(bridge.pty_cancel_restore(proj))
+            return res
+
+        monkeypatch.setattr(term, "spawn_session", _spawn_then_cancel)
+        monkeypatch.setattr(sessions_ui_mod.time, "sleep", lambda _s: None)
+
+        res = bridge.pty_restore_session(proj, ["pane_1", "pane_2", "pane_3"])
+
+        assert cancelled[0]["success"] is True and cancelled[0]["running"] is True
+        assert res["success"] is True and res["cancelled"] is True
+        assert len(term.spawn_calls) == 1  # no se abrió ningún panel más
+        assert [r["code"] for r in res["results"]] == ["RESTORE_CANCELLED"] * 3
+        assert res["closed"] == ["pane_1"]  # el panel que abrió este trabajo se cierra al cancelar
+        assert term.close_calls == ["pane_1"]
+        # Cancelar no da la sesión por restaurada: el aviso puede volver a ofrecerse.
+        plan = bridge.pty_get_restorable_session(proj)["plan"]
+        assert {i["pane_slot"] for i in plan["items"]} >= {"pane_2", "pane_3"}  # los que no llegaron a abrirse siguen ofrecidos
+    finally:
+        bridge._close_terminal_matrix()
+        bridge.db.close()
+
+
+def test_cancel_without_a_running_restore_is_a_harmless_noop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bridge, _term, proj = _build_bridge(tmp_path, monkeypatch, catalog_service=_shell_catalog(tmp_path))
+    try:
+        res = bridge.pty_cancel_restore(proj)
+        assert res["success"] is True and res["running"] is False
+        assert "pty_cancel_restore" in {fn.__name__ for fn in bridge.public_js_functions()}
+    finally:
+        bridge._close_terminal_matrix()
+        bridge.db.close()
+
+
+def test_second_restore_of_the_same_project_is_refused_while_one_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bridge, term, proj = _build_bridge(tmp_path, monkeypatch, catalog_service=_shell_catalog(tmp_path))
+    try:
+        _seed_three_shells(bridge, tmp_path, proj)
+        orig_spawn = term.spawn_session
+        seen: List[Dict[str, Any]] = []
+
+        def _spawn_and_retry(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+            res = orig_spawn(*args, **kwargs)
+            if not seen:
+                seen.append(bridge.pty_restore_session(proj, ["pane_1"]))
+            return res
+
+        monkeypatch.setattr(term, "spawn_session", _spawn_and_retry)
+        monkeypatch.setattr(sessions_ui_mod.time, "sleep", lambda _s: None)
+        bridge.pty_restore_session(proj, ["pane_1", "pane_2", "pane_3"])
+        assert seen[0]["success"] is False and seen[0]["code"] == "RESTORE_ALREADY_RUNNING"
+    finally:
+        bridge._close_terminal_matrix()
+        bridge.db.close()
+
+
+# ---------------------------------------------------------------------------
 # 6. Fallo temprano de CLI reanudado -> RESUME_FAILED_EARLY_EXIT + exit_code
 # ---------------------------------------------------------------------------
 

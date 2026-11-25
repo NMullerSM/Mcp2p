@@ -1,4 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+
+/** Vía manual cuando el diálogo nativo no responde (el script vive en el repositorio). */
+export const AGY_MANUAL_REGISTER_COMMAND = 'python scripts/register_agy_mcp.py --apply';
+const MANUAL_HINT_AFTER_MS = 10_000;
 
 /**
  * Banners superiores de estado en la matriz: aviso de diálogo nativo pendiente
@@ -11,6 +15,27 @@ export function MatrixBanners({
   canResetBreaker = false,
   onResetLoopBreaker
 }) {
+  const [slow, setSlow] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (pendingNativeConfirmations <= 0) {
+      setSlow(false);
+      setCopied(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setSlow(true), MANUAL_HINT_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [pendingNativeConfirmations]);
+
+  const copyCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(AGY_MANUAL_REGISTER_COMMAND);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
   if (pendingNativeConfirmations <= 0 && trippedCases.length === 0) {
     return null;
   }
@@ -36,6 +61,35 @@ export function MatrixBanners({
           }}
         >
           <span>Confirme la acción en el diálogo del sistema…</span>
+        </div>
+      )}
+      {pendingNativeConfirmations > 0 && slow && (
+        <div
+          role="status"
+          data-testid="native-dialog-manual-hint"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '8px',
+            marginBottom: '8px',
+            padding: '7px 10px',
+            borderRadius: 'var(--radius-md)',
+            border: '1px solid rgba(245, 158, 11, 0.45)',
+            backgroundColor: 'rgba(245, 158, 11, 0.1)',
+            color: 'var(--text-primary)',
+            fontSize: '11.5px',
+            flexShrink: 0
+          }}
+        >
+          <span>
+            ¿No ves el diálogo? Puede estar detrás de esta ventana. También puedes aplicarlo a mano desde una terminal en
+            la carpeta de MCP2P:
+          </span>
+          <code style={{ fontFamily: 'var(--font-mono)' }}>{AGY_MANUAL_REGISTER_COMMAND}</code>
+          <button type="button" data-testid="native-dialog-copy-command" onClick={() => void copyCommand()}>
+            {copied ? 'Copiado' : 'Copiar comando'}
+          </button>
         </div>
       )}
 

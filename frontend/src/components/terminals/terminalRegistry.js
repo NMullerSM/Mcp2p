@@ -86,7 +86,9 @@ export function acquireTerminal(paneId, { sessionId = '', cols = 100, rows = 28 
     // Ultimo tamano conocido del PTY; evita llamar a pty_resize_pane si no cambio.
     ptySize: { cols, rows },
     // Lo fija el panel montado; abre el dialogo de confirmacion de URL externa.
-    onOpenUrl: null
+    onOpenUrl: null,
+    // Diagnostico (guardian de la ventana): cuanto entra y sale y que se envio al PTY por ultima vez.
+    stats: { inputEvents: 0, inputBytes: 0, outputBytes: 0, outputWrites: 0, lastInputs: [] }
   };
   term.registerLinkProvider(createUrlLinkProvider(term, (url) => entry.onOpenUrl?.(url)));
   entries.set(paneId, entry);
@@ -140,4 +142,51 @@ const RESET = '\x1b[0m';
 export function writeTerminalNotice(entry, message) {
   if (!entry || entry.disposed) return;
   entry.term.write(`\r\n${DIM}[${message}]${RESET}\r\n`);
+}
+
+
+const MAX_LAST_INPUTS = 20;
+const MAX_INPUT_PREVIEW = 48;
+
+function escapeControls(text) {
+  return String(text ?? '').replace(/[\u0000-\u001f\u007f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+}
+
+/** Anota una entrada enviada al PTY por este panel (teclas, pegado o respuestas automaticas del emulador). */
+export function noteTerminalInput(entry, data) {
+  const stats = entry?.stats;
+  if (!stats) return;
+  stats.inputEvents += 1;
+  stats.inputBytes += String(data ?? '').length;
+  stats.lastInputs.push(escapeControls(data).slice(0, MAX_INPUT_PREVIEW));
+  if (stats.lastInputs.length > MAX_LAST_INPUTS) stats.lastInputs.shift();
+}
+
+/** Anota salida escrita en el emulador de este panel. */
+export function noteTerminalOutput(entry, bytes) {
+  const stats = entry?.stats;
+  if (!stats) return;
+  stats.outputWrites += 1;
+  stats.outputBytes += Number(bytes) || 0;
+}
+
+/** Instantanea de cada terminal para el informe del guardian. Nunca lanza. */
+export function collectTerminalDiagnostics() {
+  const out = [];
+  entries.forEach((entry, paneId) => {
+    try {
+      const buffer = entry.term?.buffer?.active;
+      out.push({
+        paneId,
+        cols: entry.term?.cols,
+        rows: entry.term?.rows,
+        bufferLines: buffer ? buffer.length : null,
+        disposed: Boolean(entry.disposed),
+        ...entry.stats
+      });
+    } catch {
+      out.push({ paneId, error: true });
+    }
+  });
+  return out;
 }

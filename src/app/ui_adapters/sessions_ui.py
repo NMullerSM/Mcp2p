@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -87,6 +88,31 @@ def wire_sessions(bridge: Any) -> None:
 
 class SessionsUIAdapter(_BaseUIAdapter):
     """Expone a la GUI la consulta/ejecución de restauración, política y relanzamiento de paneles."""
+
+    def _restore_jobs(self) -> Dict[str, "threading.Event"]:
+        """Restauraciones en curso por proyecto (cada una con su señal de cancelación)."""
+        jobs = getattr(self, "_restore_jobs_map", None)
+        if jobs is None:
+            jobs = {}
+            self._restore_jobs_map = jobs
+            self._restore_jobs_lock = threading.Lock()
+        return jobs
+
+    def pty_cancel_restore(self, project_uuid: Any = None) -> Dict[str, Any]:
+        """Pide detener la restauración en curso del proyecto: no se abren más paneles y se cierran los que abrió."""
+        try:
+            proj, err = self._resolve_target_project(project_uuid)
+            if err is not None:
+                return err
+            jobs = self._restore_jobs()
+            with self._restore_jobs_lock:
+                cancel = jobs.get(proj)
+            if cancel is not None:
+                cancel.set()
+            return {"success": True, "code": "OK", "project_uuid": proj, "running": cancel is not None}
+        except Exception as exc:
+            logger.warning("pty_cancel_restore falló: %s", exc)
+            return _fail("INTERNAL_ERROR", str(exc))
 
     def _service(self) -> Optional[TerminalSessionService]:
         kernel = self.core_kernel
@@ -197,6 +223,7 @@ class SessionsUIAdapter(_BaseUIAdapter):
         proj: str,
         resumed_entries: List[Tuple[str, Dict[str, Any]]],
         service: TerminalSessionService,
+        cancel: Optional["threading.Event"] = None,
     ) -> None:
         if not resumed_entries:
             return
@@ -225,6 +252,8 @@ class SessionsUIAdapter(_BaseUIAdapter):
             return all_exited
 
         for _ in range(max_polls):
+            if cancel is not None and cancel.is_set():
+                return
             if _check_once():
                 return
             if time.monotonic() >= deadline:
@@ -281,6 +310,30 @@ class SessionsUIAdapter(_BaseUIAdapter):
             service = self._service()
             if service is None:
                 return _fail("SERVICE_UNAVAILABLE", "El servicio de sesiones no está disponible.")
+            jobs = self._restore_jobs()
+            cancel = threading.Event()
+            with self._restore_jobs_lock:
+                if proj in jobs:
+                    return _fail("RESTORE_ALREADY_RUNNING", "Ya hay una restauración en curso en este proyecto.")
+                jobs[proj] = cancel
+            try:
+                return self._run_restore(proj, wanted, include_handled, service, cancel)
+            finally:
+                with self._restore_jobs_lock:
+                    jobs.pop(proj, None)
+        except Exception as exc:
+            logger.warning("pty_restore_session falló: %s", exc)
+            return _fail("INTERNAL_ERROR", str(exc))
+
+    def _run_restore(
+        self,
+        proj: str,
+        wanted: Optional[set],
+        include_handled: Any,
+        service: TerminalSessionService,
+        cancel: "threading.Event",
+    ) -> Dict[str, Any]:
+        try:
             extensions = self._bridge.extensions_ui
             terminal = extensions._get_terminal_connector()
             max_panes = extensions._terminal_max_panes(terminal)
@@ -315,8 +368,14 @@ class SessionsUIAdapter(_BaseUIAdapter):
                     )
                     continue
 
+                if cancel.is_set():
+                    results.append(self._cancelled_entry(item))
+                    continue
                 if spawned_count > 0:
                     time.sleep(_RESTORE_STAGGER_S)
+                    if cancel.is_set():
+                        results.append(self._cancelled_entry(item))
+                        continue
 
                 spawn_mode = "none" if item.resume_mode == "fresh" else item.resume_mode
                 spawn_sid = item.cli_session_id if item.resume_mode == "by_id" else None
@@ -342,8 +401,19 @@ class SessionsUIAdapter(_BaseUIAdapter):
                 if ok and item.resume_mode in ("by_id", "continue"):
                     resumed_entries.append((item.pane_slot, entry))
 
-            if resumed_entries:
-                self._watch_resumed_early_exit(terminal, proj, resumed_entries, service)
+            if resumed_entries and not cancel.is_set():
+                self._watch_resumed_early_exit(terminal, proj, resumed_entries, service, cancel)
+
+            if cancel.is_set():
+                closed = self._close_opened_by_job(extensions, results)
+                return {
+                    "success": True,
+                    "code": "OK",
+                    "project_uuid": proj,
+                    "cancelled": True,
+                    "closed": closed,
+                    "results": results,
+                }
 
             service.mark_restored(proj)
             return {
@@ -355,6 +425,30 @@ class SessionsUIAdapter(_BaseUIAdapter):
         except Exception as exc:
             logger.warning("pty_restore_session falló: %s", exc)
             return _fail("INTERNAL_ERROR", str(exc))
+
+    @staticmethod
+    def _cancelled_entry(item: Any) -> Dict[str, Any]:
+        return {
+            "pane_slot": item.pane_slot,
+            "ok": False,
+            "code": "RESTORE_CANCELLED",
+            "message": "Restauración cancelada.",
+            "resume_mode": item.resume_mode,
+        }
+
+    @staticmethod
+    def _close_opened_by_job(extensions: Any, results: List[Dict[str, Any]]) -> List[str]:
+        """Cierra los paneles que abrió esta restauración y marca todos sus resultados como cancelados."""
+        closed: List[str] = []
+        for entry in results:
+            if entry.get("ok"):
+                try:
+                    extensions.pty_close_pane(entry["pane_slot"])
+                    closed.append(str(entry["pane_slot"]))
+                except Exception as exc:  # un panel que no se cierra no debe impedir cancelar el resto
+                    logger.warning("No se pudo cerrar %s al cancelar la restauración: %s", entry.get("pane_slot"), exc)
+            entry.update({"ok": False, "code": "RESTORE_CANCELLED", "message": "Restauración cancelada."})
+        return closed
 
     def pty_dismiss_restore(self, project_uuid: Optional[str] = None) -> Dict[str, Any]:
         """Persiste «Ahora no» sobre la instantánea actual de `project_uuid`."""

@@ -57,6 +57,10 @@ class DeliverySettings:
     human_quiet_s: float = 5.0
     dirty_line_window_s: float = 120.0
     min_output_silence_s: float = 1.5
+    # Estado INFERIDO (Enter humano o inyección, sin aviso del CLI): si pasa este tiempo y el panel lleva en silencio
+    # `inferred_quiet_s`, deja de contar como ocupado. Un estado que viene de un hook nunca se salta.
+    inferred_state_timeout_s: float = 60.0
+    inferred_quiet_s: float = 20.0
 
 
 @dataclass(frozen=True)
@@ -287,14 +291,23 @@ class DirectDeliveryService:
         now_s = self._clock_ms() / 1000.0
         return ks > sub and (now_s - ks) < cfg.dirty_line_window_s
 
-    def _activity_reason(self, node: str, incarnation: Optional[str]) -> Optional[str]:
+    def _activity_reason(
+        self, node: str, incarnation: Optional[str], quiet_age_s: Optional[float] = None, cfg: Optional[DeliverySettings] = None
+    ) -> Optional[str]:
         snap = self._activity.snapshot(node)
         snap_inc = getattr(snap, "incarnation", None)
         if incarnation and snap_inc and snap_inc != incarnation:
             return "AGENT_STATE_UNKNOWN"
         state = getattr(snap, "state", AgentState.UNKNOWN)
+        cfg = cfg or self._settings()
+        now_ms = int(self._clock_ms())
+        quiet = quiet_age_s is not None and quiet_age_s >= cfg.inferred_quiet_s
         if state == AgentState.WORKING:
-            return "AGENT_BUSY"
+            inferred = getattr(snap, "source", "hook") in ("injection", "human")
+            since = int(getattr(snap, "since_ms", now_ms) or now_ms)
+            if not (inferred and quiet and (now_ms - since) / 1000.0 >= cfg.inferred_state_timeout_s):
+                return "AGENT_BUSY"
+            state = AgentState.IDLE  # estado inferido caducado: se valora como libre (sigue exigiendo un idle previo)
         if state == AgentState.PERMISSION:
             return "AGENT_PERMISSION"
         if state != AgentState.IDLE:
@@ -302,7 +315,10 @@ class DirectDeliveryService:
         last_idle = getattr(snap, "last_idle_at_ms", None)
         if last_idle is None:
             return "AGENT_STATE_UNKNOWN"
-        if int(last_idle) <= int(self._last_injection_ms.get(node, 0)):
+        last_injection = int(self._last_injection_ms.get(node, 0))
+        if int(last_idle) <= last_injection:
+            if quiet and (now_ms - last_injection) / 1000.0 >= cfg.inferred_state_timeout_s:
+                return None  # el aviso de fin de turno no llegó y el panel lleva en silencio: no se espera para siempre
             return "AWAITING_IDLE_AFTER_INJECTION"
         return None
 
@@ -327,11 +343,11 @@ class DirectDeliveryService:
             busy = node in self._inflight
         if busy:
             return Eligibility(False, "IN_FLIGHT")
-        reason = self._activity_reason(node, incarnation)
-        if reason:
-            return Eligibility(False, reason)
         cfg = self._settings()
         age = self._pane_input.last_output_age_s(str(rec.pane_id))
+        reason = self._activity_reason(node, incarnation, age, cfg)
+        if reason:
+            return Eligibility(False, reason)
         if age is not None and age < cfg.min_output_silence_s:
             return Eligibility(False, "RECENT_OUTPUT")
         if self._human_typing(rec, cfg):
@@ -689,6 +705,24 @@ class DirectDeliveryService:
                 self._store.clear_pointer_sent(msg_id, now_ms=now)
                 summary["pointer_cleared"] += 1
         return summary
+
+    def attest_idle(self, node_uuid: str) -> Dict[str, Any]:
+        """El HUMANO declara libre a un agente cuyo CLI no avisa de su arranque (p. ej. Antigravity recién abierto).
+
+        Solo vale si el estado no viene de un aviso del propio CLI: nunca se pisa un `WORKING` de hook ni un permiso.
+        """
+        rec = self._rec(node_uuid)
+        if rec is None:
+            return {"success": False, "code": "PANE_GONE", "message": "No hay un panel activo con ese identificador."}
+        snap = self._activity.snapshot(node_uuid)
+        state = getattr(snap, "state", AgentState.UNKNOWN)
+        if state == AgentState.PERMISSION:
+            return {"success": False, "code": "AGENT_PERMISSION", "message": "El agente espera una respuesta tuya a un permiso."}
+        if state == AgentState.WORKING and getattr(snap, "source", "") == "hook":
+            return {"success": False, "code": "AGENT_BUSY", "message": "El propio CLI avisa de que está trabajando."}
+        self._activity.mark(node_uuid, "turn_ended", int(self._clock_ms()), "attested")
+        self.on_wake(node_uuid)
+        return {"success": True, "code": "OK", "pane_id": str(rec.pane_id)}
 
     # -- estado para la interfaz -------------------------------------------------------------------------------------
 

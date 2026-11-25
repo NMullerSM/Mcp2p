@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  formatParticipant,
+  formatSender,
+  mergeBroadcasts,
   mentionQueryAt,
   filterParticipants,
   applyMention,
@@ -214,5 +217,55 @@ describe('utf8ByteLength', () => {
     expect(utf8ByteLength('😀')).toBe(4);
     expect(utf8ByteLength('')).toBe(0);
     expect(utf8ByteLength(null)).toBe(0);
+  });
+});
+
+
+describe('formatSender / formatParticipant', () => {
+  it('pone el número de terminal entre paréntesis junto al rol', () => {
+    expect(formatSender({ label: 'Terminal 1 · Claude', role_label: 'Orquestador', kind: 'agent' }))
+      .toEqual({ title: 'Claude', detail: 'Orquestador · T1' });
+    expect(formatSender({ label: 'Terminal 3', role_label: 'Par', kind: 'agent' }))
+      .toEqual({ title: 'T3', detail: 'Par' });
+  });
+
+  it('no toca a quien no es una terminal', () => {
+    expect(formatSender({ label: 'Tú', kind: 'human' })).toEqual({ title: 'Tú', detail: '' });
+    expect(formatSender({ label: 'Nodo remoto', role_label: 'Par', kind: 'node' }))
+      .toEqual({ title: 'Nodo remoto', detail: 'Par' });
+  });
+
+  it('abrevia los destinatarios', () => {
+    expect(formatParticipant('Terminal 2 · Antigravity')).toBe('Antigravity (T2)');
+    expect(formatParticipant('Terminal 3')).toBe('T3');
+    expect(formatParticipant('Grupo')).toBe('Grupo');
+  });
+});
+
+describe('mergeBroadcasts', () => {
+  const human = { kind: 'human', principal: 'human:local', label: 'Tú' };
+  const base = { sender: human, text: 'hola a todos', ts_ms: 1000 };
+
+  it('une los envíos idénticos del humano a varios destinos en un solo mensaje con un tick por destinatario', () => {
+    const merged = mergeBroadcasts([
+      { ...base, id: 'a', recipients: [{ label: 'Terminal 1 · Claude' }], tick: 'delivered', tick_label: 'Entregado' },
+      { ...base, id: 'b', ts_ms: 1200, recipients: [{ label: 'Terminal 2 · Antigravity' }], tick: 'queued', tick_label: 'En cola' },
+      { ...base, id: 'c', ts_ms: 1300, recipients: [{ label: 'Terminal 3 · OpenCode' }], tick: 'queued', tick_label: 'En cola' }
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].id).toBe('a');
+    expect(merged[0].recipients.map((r) => r.label)).toEqual(['Terminal 1 · Claude', 'Terminal 2 · Antigravity', 'Terminal 3 · OpenCode']);
+    expect(merged[0].recipient_ticks.map((r) => r.tick)).toEqual(['delivered', 'queued', 'queued']);
+  });
+
+  it('no une textos distintos, envíos lejanos en el tiempo ni mensajes de agentes', () => {
+    const other = { id: 'x', sender: { kind: 'agent', principal: 'pane:1', label: 'Terminal 1' }, text: 'hola a todos', ts_ms: 1000, recipients: [{ label: 'T2' }] };
+    const entries = [
+      { ...base, id: 'a', recipients: [{ label: 'T1' }] },
+      { ...base, id: 'b', text: 'otro', recipients: [{ label: 'T2' }] },
+      { ...base, id: 'c', ts_ms: 20000, recipients: [{ label: 'T3' }] },
+      other
+    ];
+    expect(mergeBroadcasts(entries)).toHaveLength(4);
   });
 });

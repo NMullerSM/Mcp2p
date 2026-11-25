@@ -22,7 +22,7 @@ describe('deliveryModel', () => {
       expect(text.trim().length, code).toBeGreaterThan(0);
       expect(DELIVERY_REASON_TEXT[code]).toBe(text);
     }
-    expect(describeDeliveryReason('CLI_NOT_VERIFIED')).toBe('Este CLI aun no esta medido: solo bandeja.');
+    expect(describeDeliveryReason('CLI_NOT_VERIFIED')).toBe('Este CLI no esta medido o su medicion quedo obsoleta tras una actualizacion: solo bandeja. Mide el CLI en Ajustes.');
   });
 
   it('unknown_code_returns_empty_string', () => {

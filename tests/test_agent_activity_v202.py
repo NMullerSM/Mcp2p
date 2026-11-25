@@ -219,3 +219,11 @@ def test_human_submit_marks_working() -> None:
     t.start()
     t.join(timeout=5)
     assert len(called_nodes) == 2
+
+
+def test_attested_idle_counts_as_a_known_idle_but_a_plain_inferred_one_does_not() -> None:
+    snap = initial_snapshot(incarnation="i1")
+    attested = apply_event(snap, "turn_ended", 1_000, "attested")
+    assert attested.state == AgentState.IDLE and attested.last_idle_at_ms == 1_000
+    inferred = apply_event(snap, "turn_ended", 1_000, "injection")
+    assert inferred.state == AgentState.IDLE and inferred.last_idle_at_ms is None

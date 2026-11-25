@@ -885,6 +885,9 @@ class ApiBridge:
     def pty_dismiss_restore(self, project_uuid: Optional[str] = None) -> Dict[str, Any]:
         return self.sessions_ui.pty_dismiss_restore(project_uuid=project_uuid)
 
+    def pty_cancel_restore(self, project_uuid: Optional[str] = None) -> Dict[str, Any]:
+        return self.sessions_ui.pty_cancel_restore(project_uuid=project_uuid)
+
     def pty_get_restore_policy(self) -> Dict[str, Any]:
         return self.sessions_ui.pty_get_restore_policy()
 
@@ -897,6 +900,9 @@ class ApiBridge:
 
     def pty_set_delivery_batch(self, pane_id: Any, enabled: Any) -> Dict[str, Any]:
         return self.delivery_ui.pty_set_delivery_batch(pane_id=pane_id, enabled=enabled)
+
+    def relay_mark_agent_idle(self, pane_id: Any) -> Dict[str, Any]:
+        return self.delivery_ui.relay_mark_agent_idle(pane_id=pane_id)
 
     def relay_get_delivery_status(self, project_uuid: Any) -> Dict[str, Any]:
         return self.delivery_ui.relay_get_delivery_status(project_uuid=project_uuid)

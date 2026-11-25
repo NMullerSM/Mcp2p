@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -44,7 +46,7 @@ def _guard(mb_values: List[float], trips: List[Dict[str, Any]], clock: _Clock, *
 
 def test_normal_usage_never_trips() -> None:
     trips: List[Dict[str, Any]] = []
-    g = _guard([200, 250, 900, 1000], trips, _Clock())
+    g = _guard([200, 250, 400, 600], trips, _Clock())  # crece, pero sin saltos bruscos ni pasar el límite
     assert [g.sample_once() for _ in range(4)] == [None, None, None, None]
     assert trips == []
 
@@ -123,6 +125,13 @@ class _FakeWindow:
     def __init__(self, current: Any) -> None:
         self.current = current
         self.loaded: List[str] = []
+        self.diag: Any = None
+        self.diag_blocks = False
+
+    def evaluate_js(self, code: str) -> Any:
+        if self.diag_blocks:
+            threading.Event().wait(5.0)
+        return self.diag
 
     def get_current_url(self) -> Any:
         if isinstance(self.current, Exception):
@@ -133,12 +142,20 @@ class _FakeWindow:
         self.loaded.append(url)
 
 
+def _wait_loads(window: Any, count: int) -> None:
+    for _ in range(100):
+        if len(window.loaded) >= count:
+            return
+        time.sleep(0.02)
+
+
 def test_window_guard_reloads_current_page_and_saves_report(tmp_path: Path) -> None:
     window = _FakeWindow("file:///app/index.html")
-    g = build_window_guard(window, "file:///fallback.html", tmp_path, mode="reload", limit_mb=1000.0)
+    g = build_window_guard(window, "file:///fallback.html", tmp_path, mode="reload", limit_mb=1000.0, reload_delay_s=0.0)
     g._probe_mb = lambda: 4000.0
     assert g.sample_once() is not None
-    assert window.loaded == ["file:///app/index.html"]
+    _wait_loads(window, 2)
+    assert window.loaded == ["about:blank", "file:///app/index.html"]
     assert len(list(tmp_path.glob("webview_runaway_*.json"))) == 1
 
 
@@ -153,10 +170,11 @@ def test_window_guard_log_mode_does_not_reload(tmp_path: Path) -> None:
 
 def test_window_guard_falls_back_when_current_url_is_unavailable(tmp_path: Path) -> None:
     window = _FakeWindow(RuntimeError("sin ventana"))
-    g = build_window_guard(window, "file:///fallback.html", tmp_path, mode="reload", limit_mb=1000.0)
+    g = build_window_guard(window, "file:///fallback.html", tmp_path, mode="reload", limit_mb=1000.0, reload_delay_s=0.0)
     g._probe_mb = lambda: 4000.0
     g.sample_once()
-    assert window.loaded == ["file:///fallback.html"]
+    _wait_loads(window, 2)
+    assert window.loaded == ["about:blank", "file:///fallback.html"]
 
 
 def test_rpc_wrapper_counts_calls_and_output_text_even_on_error() -> None:
@@ -186,3 +204,58 @@ def test_result_text_bytes_ignores_non_text_results() -> None:
     assert result_text_bytes({"success": True}) == 0
     assert result_text_bytes(None) == 0
     assert result_text_bytes("abc") == 0
+
+
+# -- guardián más rápido y con diagnóstico de la página (2026-11-24) ----------------------------------------------------
+
+
+def test_default_limits_are_tighter_than_before() -> None:
+    from src.app.webview_guard import DEFAULT_INTERVAL_S, DEFAULT_SPIKE_MB
+
+    assert DEFAULT_LIMIT_MB <= 1024.0 and DEFAULT_INTERVAL_S <= 1.5 and DEFAULT_SPIKE_MB <= 500.0
+
+
+def test_a_sudden_jump_trips_even_below_the_limit() -> None:
+    clock = _Clock()
+    trips: List[Dict[str, Any]] = []
+    g = _guard([200, 230, 780], trips, clock, limit_mb=5000.0, spike_mb=400.0)
+    assert g.sample_once() is None
+    assert g.sample_once() is None
+    report = g.sample_once()  # +550 MB entre dos muestras: la memoria se desboca aunque aún esté lejos del límite
+    assert report is not None and report["reason"] == "spike" and report["jump_mb"] == 550.0
+
+
+def test_slow_growth_below_the_limit_does_not_trip() -> None:
+    clock = _Clock()
+    g = _guard([200, 300, 420, 560, 700], [], clock, limit_mb=5000.0, spike_mb=400.0)
+    assert [g.sample_once() for _ in range(5)] == [None] * 5
+
+
+def test_report_includes_the_page_diagnostics_when_available(tmp_path: Path) -> None:
+    window = _FakeWindow("file:///app/index.html")
+    window.diag = '{"jsHeapMB": 900, "terminals": [{"paneId": "pane_2", "inputEvents": 5000}]}'
+    g = build_window_guard(window, "file:///fallback.html", tmp_path, mode="log", limit_mb=1000.0)
+    g._probe_mb = lambda: 4000.0
+    report = g.sample_once()
+    assert report is not None and report["page"]["terminals"][0]["inputEvents"] == 5000
+
+
+def test_unresponsive_page_does_not_block_the_guard(tmp_path: Path) -> None:
+    window = _FakeWindow("file:///app/index.html")
+    window.diag_blocks = True  # la página no contesta: el informe sale igual, sin colgar al guardián
+    g = build_window_guard(window, "file:///fallback.html", tmp_path, mode="log", limit_mb=1000.0, page_timeout_s=0.2)
+    g._probe_mb = lambda: 4000.0
+    report = g.sample_once()
+    assert report is not None and report["page"] is None
+
+
+def test_reload_blanks_the_page_first_to_release_its_memory(tmp_path: Path) -> None:
+    window = _FakeWindow("file:///app/index.html")
+    g = build_window_guard(window, "file:///fallback.html", tmp_path, mode="reload", limit_mb=1000.0, reload_delay_s=0.0)
+    g._probe_mb = lambda: 4000.0
+    g.sample_once()
+    for _ in range(50):
+        if len(window.loaded) >= 2:
+            break
+        time.sleep(0.02)
+    assert window.loaded[:2] == ["about:blank", "file:///app/index.html"]

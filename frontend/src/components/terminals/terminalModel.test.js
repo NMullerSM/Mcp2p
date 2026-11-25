@@ -65,18 +65,18 @@ describe('texto del terminal', () => {
 describe('computePollDelay (sondeo adaptativo)', () => {
   const NOW = 1_000_000;
 
-  it('va rapido (~30 ms) mientras haya salida reciente o se acabe de teclear', () => {
+  it('va rapido (~80 ms) mientras haya salida reciente o se acabe de teclear', () => {
     expect(computePollDelay({ now: NOW, lastActivityAt: NOW })).toBe(POLL_FAST_MS);
     expect(computePollDelay({ now: NOW, lastActivityAt: NOW - 1400 })).toBe(POLL_FAST_MS);
-    expect(POLL_FAST_MS).toBeLessThanOrEqual(30);
+    expect(POLL_FAST_MS).toBeLessThanOrEqual(100); // el eco sigue por debajo de 100 ms
   });
 
-  it('retrocede de forma escalonada hasta ~300 ms en reposo', () => {
+  it('retrocede de forma escalonada hasta ~600 ms en reposo', () => {
     expect(computePollDelay({ now: NOW, lastActivityAt: NOW - 2500 })).toBe(POLL_WARM_MS);
     expect(computePollDelay({ now: NOW, lastActivityAt: NOW - 4000 })).toBe(POLL_IDLE_MS);
     expect(computePollDelay({ now: NOW, lastActivityAt: 0 })).toBe(POLL_IDLE_MS);
-    expect(POLL_IDLE_MS).toBeGreaterThanOrEqual(250);
-    expect(POLL_IDLE_MS).toBeLessThanOrEqual(350);
+    expect(POLL_IDLE_MS).toBeGreaterThanOrEqual(500);
+    expect(POLL_IDLE_MS).toBeLessThanOrEqual(700);
   });
 
   it('con la vista oculta sondea despacio aunque haya actividad', () => {

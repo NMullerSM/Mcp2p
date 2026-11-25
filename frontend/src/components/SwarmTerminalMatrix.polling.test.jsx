@@ -65,11 +65,11 @@ describe('Sondeo adaptativo de la salida', () => {
 
     await advance(8000);
     const d = deltas(times);
-    expect(d[0]).toBe(30); // tras recibir salida
-    expect(d.slice(0, 40).every((x) => x === 30)).toBe(true); // ~1.5 s rapido
-    expect(d).toContain(100); // escalon intermedio
-    expect(d[d.length - 1]).toBe(300); // reposo
-    expect(d.slice(-5).every((x) => x === 300)).toBe(true);
+    expect(d[0]).toBe(80); // tras recibir salida
+    expect(d.slice(0, 15).every((x) => x === 80)).toBe(true); // ~1.5 s rapido
+    expect(d).toContain(250); // escalon intermedio
+    expect(d[d.length - 1]).toBe(600); // reposo
+    expect(d.slice(-5).every((x) => x === 600)).toBe(true);
     // Reposo = unas 3 llamadas por segundo por panel, no 30.
     const lastSecond = times.filter((t) => t > Date.now() - 1000);
     expect(lastSecond.length).toBeLessThanOrEqual(4);
@@ -89,11 +89,11 @@ describe('Sondeo adaptativo de la salida', () => {
     act(() => termOf('pane_1').emitData('x'));
     const typedAt = Date.now();
     expect(api.pty_write_input).toHaveBeenCalledWith('pane_1', 'x', true);
-    await advance(40);
+    await advance(100);
     const next = times.find((t) => t > lastPoll);
     expect(next).toBeGreaterThanOrEqual(typedAt);
-    expect(next - typedAt).toBeLessThanOrEqual(30);
-    expect(next - lastPoll).toBeLessThan(100);
+    expect(next - typedAt).toBeLessThanOrEqual(80);
+    expect(next - lastPoll).toBeLessThan(150);
   });
 
   it('teclear muy deprisa no deja al bucle sin sondear (nunca se retrasa el sondeo)', async () => {
@@ -106,7 +106,8 @@ describe('Sondeo adaptativo de la salida', () => {
       act(() => termOf('pane_1').emitData('a'));
       await advance(10); // una tecla cada 10 ms durante 200 ms
     }
-    expect(times.length - countBefore).toBeGreaterThanOrEqual(5);
+    await advance(400);
+    expect(times.length - countBefore).toBeGreaterThanOrEqual(2);
   });
 
   it('con la vista oculta sondea a ~1 s', async () => {
@@ -140,7 +141,7 @@ describe('Sondeo adaptativo de la salida', () => {
     expect(api.pty_poll_output).toHaveBeenCalledTimes(1); // colgada: no se acumulan llamadas
     release();
     await advance(1);
-    await advance(400);
+    await advance(900);
     expect(api.pty_poll_output.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { MessageSquare, X } from 'lucide-react';
+import { Info, Maximize2, Minimize2, MessageSquare, X } from 'lucide-react';
 import { ChatFeed } from './ChatFeed';
 import { ChatComposer } from './ChatComposer';
 import { useChatFeed } from './useChatFeed';
@@ -84,6 +84,8 @@ export function ChatDock({ api, projectUuid, extraTabs = [] }) {
 
   const [open, setOpenState] = useState(readOpen);
   const [activeTab, setActiveTab] = useState(CONVERSATION_TAB);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [showChannels, setShowChannels] = useState(false);
   const wide = useIsWide();
   const uid = useId();
   const panelId = `${uid}-panel`;
@@ -157,7 +159,16 @@ export function ChatDock({ api, projectUuid, extraTabs = [] }) {
     boxShadow: 'var(--shadow-md)'
   };
 
-  const panelStyle = wide
+  const panelStyle = fullscreen
+    ? {
+        position: 'fixed',
+        top: `${HEADER_HEIGHT_PX}px`,
+        right: 0,
+        bottom: `${FOOTER_HEIGHT_PX}px`,
+        left: 0,
+        width: '100%'
+      }
+    : wide
     ? {
         position: 'fixed',
         top: `${HEADER_HEIGHT_PX}px`,
@@ -261,6 +272,7 @@ export function ChatDock({ api, projectUuid, extraTabs = [] }) {
           tabIndex={-1}
           onKeyDown={onPanelKeyDown}
           data-testid="chat-dock-panel"
+          data-fullscreen={fullscreen ? 'true' : 'false'}
           style={{
             ...panelStyle,
             zIndex: 60,
@@ -276,6 +288,26 @@ export function ChatDock({ api, projectUuid, extraTabs = [] }) {
             <h2 id={headingId} style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>
               Chat
             </h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <button
+              type="button"
+              onClick={() => setShowChannels((v) => !v)}
+              aria-label="Canales y destinos"
+              aria-pressed={showChannels}
+              title="Canales y destinos"
+              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '28px', height: '28px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', backgroundColor: showChannels ? 'var(--bg-hover)' : 'var(--bg-subtle)', color: 'var(--text-primary)', cursor: 'pointer' }}
+            >
+              <Info size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setFullscreen((v) => !v)}
+              aria-label={fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+              title={fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '28px', height: '28px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)', cursor: 'pointer' }}
+            >
+              {fullscreen ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
+            </button>
             <button
               type="button"
               onClick={closePanel}
@@ -285,9 +317,10 @@ export function ChatDock({ api, projectUuid, extraTabs = [] }) {
             >
               <X size={15} aria-hidden="true" />
             </button>
+            </div>
           </div>
 
-          {(channels.length > 0 || channelsError) && (
+          {showChannels && (channels.length > 0 || channelsError) && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px 12px', borderBottom: '1px solid var(--border-subtle)', flexShrink: 0, minWidth: 0 }}>
               {channels.length > 0 && (
                 <ul aria-label="Canales del chat" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', margin: 0, padding: 0, listStyle: 'none' }}>
