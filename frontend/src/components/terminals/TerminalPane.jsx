@@ -4,7 +4,7 @@ import { CliLogo } from './CliLogo';
 import { PaneProvenance } from './PaneProvenance';
 import { RoleChip } from './RoleChip';
 import { AgentStateBadge } from './AgentStateBadge';
-import { acquireTerminal, attachTerminal, detachTerminal } from './terminalRegistry';
+import { acquireTerminal, attachTerminal, detachTerminal, noteTerminalInput } from './terminalRegistry';
 import './terminal.css';
 
 // Superficie fija de terminal: negra y sin la estetica de la aplicacion, en cualquier tema.
@@ -259,6 +259,7 @@ export function TerminalPane({
     // Entrada: xterm traduce teclas, pegado y secuencias; aqui solo se reenvia al PTY.
     const dataSub = term.onData((data) => {
       if (!latest.current.pane.alive) return;
+      noteTerminalInput(entry, data);
       latest.current.onInput(paneId, data);
     });
     term.attachCustomKeyEventHandler((ev) => handleTerminalKey(term, ev));

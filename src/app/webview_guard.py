@@ -25,8 +25,11 @@ logger = logging.getLogger("mcp2p.app.webview_guard")
 
 ENV_MODE = "MCP2P_WEBVIEW_GUARD"  # reload (por defecto) | log | off
 ENV_LIMIT_MB = "MCP2P_WEBVIEW_LIMIT_MB"
-DEFAULT_LIMIT_MB = 2048.0
-DEFAULT_INTERVAL_S = 3.0
+DEFAULT_LIMIT_MB = 1024.0  # la ventana normal ocupa ~200 MB; 2 GB llegó a dejar el equipo sin memoria
+DEFAULT_SPIKE_MB = 400.0  # salto entre dos muestras que ya cuenta como desbordamiento
+DEFAULT_INTERVAL_S = 1.5
+DEFAULT_PAGE_TIMEOUT_S = 1.5
+DEFAULT_RELOAD_DELAY_S = 1.0
 DEFAULT_COOLDOWN_S = 120.0
 HISTORY_SAMPLES = 40
 _MODES = ("reload", "log", "off")
@@ -127,6 +130,7 @@ class WebviewResourceGuard:
         stats: Optional[RpcStats] = None,
         mode: str = "reload",
         limit_mb: float = DEFAULT_LIMIT_MB,
+        spike_mb: float = DEFAULT_SPIKE_MB,
         interval_s: float = DEFAULT_INTERVAL_S,
         cooldown_s: float = DEFAULT_COOLDOWN_S,
         clock: Callable[[], float] = time.monotonic,
@@ -136,6 +140,7 @@ class WebviewResourceGuard:
         self._stats = stats or RPC_STATS
         self._mode = mode if mode in _MODES else "reload"
         self._limit_mb = float(limit_mb)
+        self._spike_mb = float(spike_mb)
         self._interval_s = float(interval_s)
         self._cooldown_s = float(cooldown_s)
         self._clock = clock
@@ -149,21 +154,26 @@ class WebviewResourceGuard:
         return self._mode
 
     def sample_once(self) -> Optional[Dict[str, Any]]:
-        """Toma una muestra; devuelve el informe si esta muestra disparó el guardián."""
+        """Toma una muestra; devuelve el informe si esta muestra disparó el guardián (por límite o por salto brusco)."""
         try:
             mb = float(self._probe_mb())
         except Exception:
             return None
+        previous = self._history[-1] if self._history else None
         self._history.append(round(mb, 1))
-        now = self._clock()
-        if mb <= self._limit_mb:
+        jump = round(mb - previous, 1) if previous is not None else 0.0
+        reason = "limit" if mb > self._limit_mb else ("spike" if jump >= self._spike_mb else "")
+        if not reason:
             return None
+        now = self._clock()
         if self._last_trip is not None and now - self._last_trip < self._cooldown_s:
             return None
         self._last_trip = now
         report: Dict[str, Any] = {
             "at": datetime.now(timezone.utc).isoformat(),
+            "reason": reason,
             "rss_mb": round(mb, 1),
+            "jump_mb": jump,
             "limit_mb": self._limit_mb,
             "action": self._mode,
             "history_mb": list(self._history),
@@ -171,8 +181,8 @@ class WebviewResourceGuard:
             "rpc_top_30s": self._stats.top(30.0),
         }
         logger.warning(
-            "La ventana web ocupa %.0f MB (límite %.0f MB); acción: %s. Llamadas del puente más frecuentes: %s",
-            mb, self._limit_mb, self._mode, report["rpc_top_30s"][:3],
+            "La ventana web ocupa %.0f MB (%s, salto %.0f MB; límite %.0f MB); acción: %s. Llamadas del puente más frecuentes: %s",
+            mb, reason, jump, self._limit_mb, self._mode, report["rpc_top_30s"][:3],
         )
         try:
             self._on_trip(report)
@@ -198,6 +208,24 @@ class WebviewResourceGuard:
             self.sample_once()
 
 
+def _page_diagnostics(window: Any, timeout_s: float) -> Optional[Dict[str, Any]]:
+    """Pide a la página su diagnóstico (`window.__mcp2pDiag`) con tiempo máximo: si está desbocada puede no responder."""
+    box: Dict[str, Any] = {}
+
+    def _ask() -> None:
+        try:
+            raw = window.evaluate_js("JSON.stringify(typeof window.__mcp2pDiag === 'function' ? window.__mcp2pDiag() : null)")
+            box["value"] = json.loads(raw) if isinstance(raw, str) else raw
+        except Exception as exc:  # la página ya no responde o el puente falló
+            box["error"] = str(exc)
+
+    thread = threading.Thread(target=_ask, name="webview-guard-page-diag", daemon=True)
+    thread.start()
+    thread.join(timeout_s)
+    value = box.get("value")
+    return value if isinstance(value, dict) else None
+
+
 def build_window_guard(
     window: Any,
     fallback_url: str,
@@ -205,11 +233,19 @@ def build_window_guard(
     *,
     mode: Optional[str] = None,
     limit_mb: Optional[float] = None,
+    page_timeout_s: float = DEFAULT_PAGE_TIMEOUT_S,
+    reload_delay_s: float = DEFAULT_RELOAD_DELAY_S,
 ) -> WebviewResourceGuard:
-    """Guardián para una ventana PyWebView: al dispararse guarda el informe y (modo `reload`) recarga la vista."""
+    """Guardián para una ventana PyWebView.
+
+    Al dispararse: pide a la página su diagnóstico (terminales, entrada enviada, montón de JS), guarda el informe y, en modo
+    `reload`, deja la página en blanco (suelta al instante el DOM y el montón de JS desbocados) y la recarga un segundo después.
+    """
     chosen_mode = mode or mode_from_env()
+    guard_ref: Dict[str, WebviewResourceGuard] = {}
 
     def on_trip(report: Dict[str, Any]) -> None:
+        report["page"] = _page_diagnostics(window, page_timeout_s)
         path = write_report(report, report_dir)
         if path is not None:
             logger.warning("Informe de la ventana web guardado en %s", path)
@@ -220,11 +256,15 @@ def build_window_guard(
             url = window.get_current_url()
         except Exception:
             url = None
-        window.load_url(url or fallback_url)
+        target = url if url and url != "about:blank" else fallback_url
+        window.load_url("about:blank")
+        threading.Timer(reload_delay_s, lambda: window.load_url(target)).start()
 
-    return WebviewResourceGuard(
+    guard = WebviewResourceGuard(
         probe_mb=default_webview_rss_mb,
         on_trip=on_trip,
         mode=chosen_mode,
         limit_mb=limit_mb if limit_mb is not None else limit_from_env(),
     )
+    guard_ref["guard"] = guard
+    return guard
