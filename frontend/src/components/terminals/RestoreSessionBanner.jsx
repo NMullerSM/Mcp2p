@@ -35,6 +35,7 @@ export function RestoreSessionBanner({ api, projectUuid, onRestored }) {
   const [handled, setHandled] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const mountedRef = useRef(true);
   const autoTriedRef = useRef(new Set());
@@ -56,6 +57,14 @@ export function RestoreSessionBanner({ api, projectUuid, onRestored }) {
         setFeedback({ tone: 'error', text: messageOf(res, 'No se pudo restaurar la sesión.') });
         return;
       }
+      if (res?.cancelled) {
+        const closed = Array.isArray(res.closed) ? res.closed.length : 0;
+        setFeedback({
+          tone: 'warning',
+          text: `Restauración cancelada.${closed ? ` Se cerraron ${closed} terminal${closed === 1 ? '' : 'es'} que ya se habían abierto.` : ''} Puedes volver a intentarlo.`
+        });
+        return;
+      }
       const results = Array.isArray(res?.results) ? res.results : [];
       const failed = results.filter((r) => !r.ok);
       const okCount = results.length - failed.length;
@@ -74,9 +83,22 @@ export function RestoreSessionBanner({ api, projectUuid, onRestored }) {
         setFeedback({ tone: 'error', text: `No se pudo restaurar la sesión: ${err?.message || 'error desconocido'}.` });
       }
     } finally {
-      if (mountedRef.current) setBusy(false);
+      if (mountedRef.current) {
+        setBusy(false);
+        setCancelling(false);
+      }
     }
   }, [api, projectUuid, onRestored]);
+
+  const cancelRestore = useCallback(async () => {
+    if (typeof api?.pty_cancel_restore !== 'function') return;
+    setCancelling(true);
+    try {
+      await api.pty_cancel_restore(projectUuid);
+    } catch {
+      if (mountedRef.current) setCancelling(false);
+    }
+  }, [api, projectUuid]);
 
   useEffect(() => {
     if (typeof api?.pty_get_restorable_session !== 'function') return undefined;
@@ -222,15 +244,26 @@ export function RestoreSessionBanner({ api, projectUuid, onRestored }) {
             >
               <span>{busy ? 'Restaurando…' : `Restaurar ${items.length === 1 ? 'la terminal' : `las ${items.length} terminales`}`}</span>
             </button>
-            <button
-              type="button"
-              data-testid="restore-session-dismiss"
-              disabled={busy}
-              onClick={() => (handled ? setExpanded(false) : void dismiss())}
-              style={btnBase}
-            >
-              <span>{handled ? 'Cerrar' : 'Ahora no'}</span>
-            </button>
+            {busy ? (
+              <button
+                type="button"
+                data-testid="restore-session-cancel"
+                disabled={cancelling || typeof api?.pty_cancel_restore !== 'function'}
+                onClick={() => void cancelRestore()}
+                style={btnBase}
+              >
+                <span>{cancelling ? 'Cancelando…' : 'Cancelar'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="restore-session-dismiss"
+                onClick={() => (handled ? setExpanded(false) : void dismiss())}
+                style={btnBase}
+              >
+                <span>{handled ? 'Cerrar' : 'Ahora no'}</span>
+              </button>
+            )}
           </div>
         </section>
       )}
