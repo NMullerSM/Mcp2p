@@ -401,3 +401,89 @@ def test_non_injectable_message_stays_in_inbox(lab, bad_id):
         conn.commit()
     out = lab.service.pump(NODE_B)
     assert out["action"] == "none" and lab.input.writes == []
+
+
+# -- estado inferido sin señales (hotfix 2026-11-24): la espera tiene tope y solo con el panel en silencio ------------------
+
+
+def _pane_id(lab, node=NODE_B):
+    return lab.panes.find_active_pane_by_node(node).pane_id
+
+
+def test_inferred_working_state_times_out_when_pane_is_quiet(lab):
+    lab.make_idle(NODE_B)
+    lab.activity.mark(NODE_B, "human_submitted", lab.clock(), "human")  # Enter humano que el CLI no convirtió en turno
+    lab.insert(NODE_B, "hola")
+    lab.input.output_age[_pane_id(lab)] = 40.0
+    assert lab.service.eligibility(NODE_B).reason == "AGENT_BUSY"  # aún no ha pasado el tiempo
+    lab.clock.advance(61_000)
+    assert lab.service.eligibility(NODE_B).ok is True
+
+
+def test_inferred_working_state_does_not_time_out_while_pane_prints(lab):
+    lab.make_idle(NODE_B)
+    lab.activity.mark(NODE_B, "human_submitted", lab.clock(), "human")
+    lab.clock.advance(120_000)
+    lab.input.output_age[_pane_id(lab)] = 2.0  # sigue pintando (spinner): trabaja de verdad
+    assert lab.service.eligibility(NODE_B).reason in ("AGENT_BUSY", "RECENT_OUTPUT")
+
+
+def test_hook_driven_working_state_is_never_overridden(lab):
+    lab.make_idle(NODE_B)
+    lab.hook(NODE_B, "turn_started")  # estado conocido por hook
+    lab.clock.advance(600_000)
+    lab.input.output_age[_pane_id(lab)] = 300.0
+    assert lab.service.eligibility(NODE_B).reason == "AGENT_BUSY"
+
+
+def test_awaiting_idle_after_injection_times_out_when_pane_is_quiet(lab):
+    first = lab.insert(NODE_B, "uno")
+    lab.insert(NODE_B, "dos")
+    lab.service.pump(NODE_B)
+    lab.hook(NODE_B, "turn_started")
+    lab.clock.advance(11_000)
+    lab.activity.mark(NODE_B, "turn_ended", lab.clock(), "injection")  # el aviso de fin de turno nunca llegó
+    lab.input.output_age[_pane_id(lab)] = 60.0
+    assert lab.service.eligibility(NODE_B).reason in ("AWAITING_IDLE_AFTER_INJECTION", "IN_FLIGHT", "AGENT_BUSY")
+    lab.clock.advance(70_000)
+    assert lab.state_of(first) == "delivered"
+    assert lab.service.eligibility(NODE_B).ok is True
+
+
+# -- «marcar como libre» (hotfix 2026-11-24): el humano declara libre a un agente que no avisa de su arranque ----------------
+
+
+def test_attested_idle_unlocks_a_pane_that_never_reported_state(lab):
+    lab.activity.reset(NODE_B, lab.input.incarnations[_pane_id(lab)])  # panel recién abierto: ningún aviso todavía
+    lab.insert(NODE_B, "hola")
+    lab.input.output_age[_pane_id(lab)] = 30.0
+    assert lab.service.eligibility(NODE_B).reason == "AGENT_STATE_UNKNOWN"
+    res = lab.service.attest_idle(NODE_B)
+    assert res["success"] is True
+    assert lab.service.eligibility(NODE_B).ok is True
+
+
+def test_attested_idle_is_refused_while_a_permission_is_pending(lab):
+    lab.make_idle(NODE_B)
+    lab.hook(NODE_B, "permission_requested")
+    res = lab.service.attest_idle(NODE_B)
+    assert res["success"] is False and res["code"] == "AGENT_PERMISSION"
+    assert lab.service.eligibility(NODE_B).reason == "AGENT_PERMISSION"
+
+
+def test_attested_idle_is_refused_when_the_cli_itself_reports_working(lab):
+    lab.make_idle(NODE_B)
+    lab.hook(NODE_B, "turn_started")
+    res = lab.service.attest_idle(NODE_B)
+    assert res["success"] is False and res["code"] == "AGENT_BUSY"
+
+
+def test_attested_idle_unknown_pane_returns_pane_gone(lab):
+    res = lab.service.attest_idle("node-inexistente")
+    assert res["success"] is False and res["code"] == "PANE_GONE"
+
+
+def test_mark_agent_idle_is_exposed_to_the_gui_bridge():
+    from src.app.api_bridge import ApiBridge
+
+    assert hasattr(ApiBridge, "relay_mark_agent_idle")

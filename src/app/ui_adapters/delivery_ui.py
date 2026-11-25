@@ -108,6 +108,26 @@ class DeliveryUIAdapter(_BaseUIAdapter):
         except Exception as exc:
             return _fail("INTERNAL_ERROR", str(exc))
 
+    def relay_mark_agent_idle(self, pane_id: Any) -> Dict[str, Any]:
+        """Acción del HUMANO: declara libre a un agente cuyo CLI no avisa de su arranque (p. ej. Antigravity recién abierto)."""
+        try:
+            registry = self._registry()
+            try:
+                rec = registry.get_pane(pane_id)
+            except (TypeError, ValueError):
+                rec = None
+            if rec is None or rec.status == "closed":
+                return _fail("PANE_NOT_FOUND", "No hay un panel activo con ese identificador.")
+            service = self._service()
+            if service is None:
+                return _fail("DELIVERY_UNAVAILABLE", "El servicio de entrega no está disponible.")
+            res = service.attest_idle(str(rec.node_uuid))
+            if not res.get("success"):
+                return _fail(str(res.get("code") or "ATTEST_FAILED"), str(res.get("message") or "No se pudo marcar como libre."))
+            return res
+        except Exception as exc:
+            return _fail("INTERNAL_ERROR", str(exc))
+
     def _poke(self, rec: Any) -> None:
         service = self._service()
         if service is not None:

@@ -43,7 +43,7 @@ class ActivitySnapshot:
 
     state: AgentState
     since_ms: int
-    source: str  # "hook" | "injection" | "human" | "initial" | "hub"
+    source: str  # "hook" | "injection" | "human" | "attested" (el humano declara libre al agente) | "initial" | "hub"
     last_event: str
     turn_seq: int
     last_idle_at_ms: Optional[int]
@@ -121,7 +121,7 @@ def apply_event(prev: ActivitySnapshot, event: str, at_ms: int, source: str) -> 
         raise ValueError(f"Evento de actividad no manejado: {event!r}")
 
     since_ms = at_ms if new_state != prev.state else prev.since_ms
-    last_idle_at_ms = at_ms if (new_state == AgentState.IDLE and source == "hook") else prev.last_idle_at_ms
+    last_idle_at_ms = at_ms if (new_state == AgentState.IDLE and source in ("hook", "attested")) else prev.last_idle_at_ms
     return ActivitySnapshot(
         state=new_state,
         since_ms=since_ms,
