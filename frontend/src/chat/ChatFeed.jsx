@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { ChatBubble } from './ChatBubble';
-import { groupConsecutive } from './chatModel';
+import { groupConsecutive, mergeBroadcasts } from './chatModel';
 
 // Distancia (px) al final dentro de la que se considera que el usuario esta "abajo" y se
 // sigue el chat al llegar mensajes. Si ha subido a leer, no se le mueve la vista.
@@ -17,7 +17,7 @@ export function ChatFeed({ entries = [], sources = [], error = null, loading = f
   const stickRef = useRef(true);
 
   const rows = useMemo(
-    () => groupConsecutive(entries).flatMap((group) =>
+    () => groupConsecutive(mergeBroadcasts(entries)).flatMap((group) =>
       group.entries.map((entry, index) => ({ entry, continuation: index > 0 }))
     ),
     [entries]

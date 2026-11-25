@@ -569,6 +569,7 @@ function ActiveTerminalRow({
   onOpenSettings,
   deliveryStatus,
   onSetDeliveryMode,
+  onMarkIdle,
   deliveryBusy
 }) {
   const paneId = pane.paneId;
@@ -580,6 +581,12 @@ function ActiveTerminalRow({
   const deliveryReason = pane.alive && effectiveDelivery === 'inbox'
     ? describeDeliveryReason(deliveryStatus?.mode_reason)
     : '';
+  // Espera con entrega directa: hay mensajes en cola y el destino aun no esta libre. Antes no se veia por que.
+  const queuedCount = Number(deliveryStatus?.queued) || 0;
+  const waitingReason = pane.alive && effectiveDelivery === 'direct' && queuedCount > 0 && deliveryStatus?.now_reason
+    ? describeDeliveryReason(deliveryStatus.now_reason)
+    : '';
+  const canMarkIdle = Boolean(waitingReason) && deliveryStatus?.now_reason === 'AGENT_STATE_UNKNOWN' && typeof onMarkIdle === 'function';
   return (
     <li
       data-testid={`active-row-${paneId}`}
@@ -722,6 +729,25 @@ function ActiveTerminalRow({
       {deliveryReason && (
         <p data-testid={`pane-delivery-reason-${paneId}`} style={{ ...mutedText, margin: 0 }}>
           {deliveryReason}
+        </p>
+      )}
+      {waitingReason && (
+        <p data-testid={`pane-delivery-waiting-${paneId}`} style={{ ...mutedText, margin: 0 }}>
+          {queuedCount} {queuedCount === 1 ? 'mensaje' : 'mensajes'} en cola: {waitingReason}
+          {canMarkIdle && (
+            <>
+              {' '}
+              <button
+                type="button"
+                data-testid={`pane-mark-idle-${paneId}`}
+                title="Tú confirmas que este agente está libre (no está en un diálogo ni trabajando): se le entregará lo que espera"
+                onClick={() => void onMarkIdle(paneId)}
+                style={btnBase}
+              >
+                Marcar como libre
+              </button>
+            </>
+          )}
         </p>
       )}
     </li>
@@ -973,6 +999,7 @@ export function TerminalSliderControls({
                 onOpenSettings={onOpenSettings}
                 deliveryStatus={deliveryStatusByPane[pane.paneId]}
                 onSetDeliveryMode={onSetDeliveryMode}
+                onMarkIdle={typeof api?.relay_mark_agent_idle === 'function' ? (id) => api.relay_mark_agent_idle(id) : undefined}
                 deliveryBusy={deliveryBusy}
               />
             ))}

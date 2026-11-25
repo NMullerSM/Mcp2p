@@ -95,6 +95,61 @@ export function tickInfo(tick) {
   return TICKS[tick] ? { ...TICKS[tick] } : { symbol: '', tone: 'muted' };
 }
 
+const TERMINAL_RE = /^Terminal (\d+)(?: · (.+))?$/;
+
+/** Título y detalle del remitente: «Claude» + «Orquestador · T1» (el número de terminal va entre paréntesis con el rol). */
+export function formatSender(sender) {
+  const s = sender && typeof sender === 'object' ? sender : {};
+  const label = String(s.label ?? '');
+  const role = s.role_label ? String(s.role_label) : '';
+  const m = TERMINAL_RE.exec(label);
+  if (!m) return { title: label, detail: role };
+  const [, n, cli] = m;
+  const detail = [role, cli ? `T${n}` : ''].filter(Boolean).join(' · ');
+  return { title: cli || `T${n}`, detail };
+}
+
+/** Destinatario abreviado: «Antigravity (T2)» o «T3». */
+export function formatParticipant(label) {
+  const m = TERMINAL_RE.exec(String(label ?? ''));
+  if (!m) return String(label ?? '');
+  return m[2] ? `${m[2]} (T${m[1]})` : `T${m[1]}`;
+}
+
+const BROADCAST_WINDOW_MS = 3000;
+
+/**
+ * Un envío del humano a varios destinos (`@todos`) llega como un mensaje por destino. Aquí se muestra como UNO,
+ * con un estado de entrega por destinatario. Solo une mensajes del humano con el mismo texto enviados a la vez.
+ */
+export function mergeBroadcasts(entries) {
+  const out = [];
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const recipients = Array.isArray(entry?.recipients) ? entry.recipients : [];
+    const prev = out[out.length - 1];
+    const mergeable = prev
+      && entry?.sender?.kind === 'human'
+      && prev.sender?.kind === 'human'
+      && String(prev.text ?? '') === String(entry.text ?? '')
+      && Math.abs(Number(entry.ts_ms) - Number(prev._lastTs ?? prev.ts_ms)) <= BROADCAST_WINDOW_MS
+      && recipients.length > 0;
+    const tickOf = (e) => ({ label: e.recipients?.[0]?.label || '', tick: e.tick, tick_label: e.tick_label || '' });
+    if (mergeable) {
+      prev.recipients = [...prev.recipients, ...recipients];
+      prev.recipient_ticks = [...prev.recipient_ticks, tickOf(entry)];
+      prev._lastTs = Number(entry.ts_ms);
+    } else {
+      out.push(recipients.length > 0 ? { ...entry, recipient_ticks: [tickOf(entry)], _lastTs: Number(entry.ts_ms) } : { ...entry });
+    }
+  }
+  // Un mensaje de un solo destinatario se queda como estaba (sin lista de ticks).
+  return out.map((e) => {
+    if (!e.recipient_ticks || e.recipient_ticks.length > 1) return e;
+    const { recipient_ticks: _drop, _lastTs: _ts, ...rest } = e;
+    return rest;
+  });
+}
+
 /** Los mensajes del humano van a la derecha; el resto, a la izquierda. */
 export function bubbleSide(entry) {
   return entry?.sender?.kind === 'human' ? 'right' : 'left';
