@@ -24,9 +24,9 @@ DEFAULT_SUBMIT_DELAY_MS = 300
 DEFAULT_MAX_INJECT_BYTES = 2048
 
 EVENT_ALIASES: Mapping[str, Tuple[str, ...]] = {
-    "session_started": ("session_started", "claude.SessionStart", "agy.SessionStart"),
-    "turn_started": ("turn_started", "claude.UserPromptSubmit", "agy.PreInvocation"),
-    "turn_ended": ("turn_ended", "claude.Stop", "agy.Stop", "codex.notify", "session.idle"),
+    "session_started": ("session_started", "claude.SessionStart", "agy.SessionStart", "mcp2p.plugin.ready", "session.created"),
+    "turn_started": ("turn_started", "claude.UserPromptSubmit", "agy.PreInvocation", "session.status.busy"),
+    "turn_ended": ("turn_ended", "claude.Stop", "agy.Stop", "codex.notify", "session.idle", "session.status.idle"),
     "permission_requested": (
         "permission_requested",
         "claude.PermissionRequest",

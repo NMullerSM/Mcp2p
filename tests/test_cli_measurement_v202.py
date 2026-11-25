@@ -781,3 +781,21 @@ def test_status_reports_switch_and_dot_per_item(auto):
     assert item(auto.svc.status(), "codex")["dot"] == "yellow"
     auto.gate.set()
     auto.settle()
+
+
+def test_opencode_status_busy_idle_and_ready_map_to_turn_events() -> None:
+    """OpenCode 1.19.5: `session.status {busy}` abre el turno, `{idle}` lo cierra, y el plugin avisa al arrancar."""
+    events = [
+        ev("opencode.event", 1, "mcp2p.plugin.ready"),
+        ev("opencode.event", 2, "session.created"),
+        ev("opencode.event", 3, "session.status.busy"),
+        ev("opencode.event", 4, "session.status.idle"),
+        ev("opencode.event", 5, "session.idle"),
+    ]
+    assert infer_normalized_events(events) == {
+        "opencode.event.mcp2p.plugin.ready": "session_started",
+        "opencode.event.session.created": "session_started",
+        "opencode.event.session.status.busy": "turn_started",
+        "opencode.event.session.status.idle": "turn_ended",
+        "opencode.event.session.idle": "turn_ended",
+    }
