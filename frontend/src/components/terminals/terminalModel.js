@@ -104,9 +104,11 @@ export function stripAnsiSequences(text) {
 // Sondeo adaptativo de la salida
 // ---------------------------------------------------------------------------
 
-export const POLL_FAST_MS = 30;
-export const POLL_WARM_MS = 100;
-export const POLL_IDLE_MS = 300;
+// Cada llamada del puente deja ~7 KB retenidos en el proceso de la ventana (medido 2026-11-25: 5 945 llamadas vacias -> +44 MB que
+// no se liberan). Por eso el sondeo es mas espaciado: el eco sigue por debajo de 100 ms (80 ms + ida y vuelta).
+export const POLL_FAST_MS = 80;
+export const POLL_WARM_MS = 250;
+export const POLL_IDLE_MS = 600;
 export const POLL_HIDDEN_MS = 1000;
 export const POLL_FAST_WINDOW_MS = 1500;
 export const POLL_WARM_WINDOW_MS = 4000;

@@ -5,6 +5,7 @@ import { PaneProvenance } from './PaneProvenance';
 import { RoleChip } from './RoleChip';
 import { AgentStateBadge } from './AgentStateBadge';
 import { acquireTerminal, attachTerminal, detachTerminal, noteTerminalInput } from './terminalRegistry';
+import { createTerminalInputFilter } from './terminalInputFilter';
 import './terminal.css';
 
 // Superficie fija de terminal: negra y sin la estetica de la aplicacion, en cualquier tema.
@@ -257,8 +258,13 @@ export function TerminalPane({
     entry.onOpenUrl = (url) => latest.current.onRequestOpenUrl?.(url);
 
     // Entrada: xterm traduce teclas, pegado y secuencias; aqui solo se reenvia al PTY.
+    const inputFilter = createTerminalInputFilter();
     const dataSub = term.onData((data) => {
       if (!latest.current.pane.alive) return;
+      if (!inputFilter.allow(data)) {
+        if (entry.stats) entry.stats.droppedAutoInputs = inputFilter.dropped();
+        return; // informe automatico de raton: ver terminalInputFilter.js
+      }
       noteTerminalInput(entry, data);
       latest.current.onInput(paneId, data);
     });
