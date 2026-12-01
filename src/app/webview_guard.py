@@ -45,6 +45,7 @@ DEFAULT_HARD_COOLDOWN_S = 30.0
 MAX_REPORT_FILES = 20
 DEFAULT_PAGE_TIMEOUT_S = 1.5
 DEFAULT_RELOAD_DELAY_S = 1.0
+DEFAULT_URL_TIMEOUT_S = 1.0
 DEFAULT_COOLDOWN_S = 120.0
 HISTORY_SAMPLES = 40
 _MODES = ("reload", "log", "off")
@@ -515,6 +516,7 @@ def build_window_guard(
     hard_limit_mb: Optional[float] = None,
     page_timeout_s: float = DEFAULT_PAGE_TIMEOUT_S,
     reload_delay_s: float = DEFAULT_RELOAD_DELAY_S,
+    url_timeout_s: float = DEFAULT_URL_TIMEOUT_S,
     panes_provider: Optional[Callable[[], List[Dict[str, Any]]]] = None,
     snapshot_provider: Optional[Callable[[Optional[Dict[str, Any]]], Dict[str, Any]]] = None,
     kill_web_process: Optional[Callable[[], Optional[int]]] = None,
@@ -533,12 +535,21 @@ def build_window_guard(
     guard_ref: Dict[str, WebviewResourceGuard] = {}
 
     def current_target() -> str:
-        url: Optional[str] = None
-        try:
-            url = window.get_current_url()
-        except Exception:
-            url = None
-        return url if url and url != "about:blank" else fallback_url
+        # `get_current_url` espera al hilo gráfico: con la ventana desbocada puede no volver nunca. Nunca se espera más
+        # de `url_timeout_s` y, sin respuesta, se usa la dirección de respaldo.
+        box: Dict[str, Any] = {}
+
+        def _ask() -> None:
+            try:
+                box["url"] = window.get_current_url()
+            except Exception:
+                box["url"] = None
+
+        thread = threading.Thread(target=_ask, name="webview-guard-url", daemon=True)
+        thread.start()
+        thread.join(url_timeout_s)
+        url = box.get("url")
+        return url if isinstance(url, str) and url and url != "about:blank" else fallback_url
 
     def on_prealert(report: Dict[str, Any]) -> None:
         path = write_report(report, report_dir, prefix="webview_prealert")
@@ -557,7 +568,8 @@ def build_window_guard(
         threading.Timer(reload_delay_s, lambda: window.load_url(target)).start()
 
     def hard_action(report: Dict[str, Any]) -> None:
-        target = current_target()
+        # Lo primero es matar: no depende de la ventana ni de su hilo gráfico (que con el proceso web desbocado puede estar
+        # bloqueado y retrasar la parada decenas de segundos). La dirección a recargar se pregunta después.
         killer = kill_web_process or probe.kill
         try:
             report["killed_pid"] = killer()
@@ -567,6 +579,7 @@ def build_window_guard(
         path = write_report(report, report_dir)
         if path is not None:
             logger.warning("Parada dura de la ventana web (informe en %s)", path)
+        target = current_target()
         threading.Timer(reload_delay_s, lambda: window.load_url(target)).start()
 
     snapshot = snapshot_provider or default_snapshot_provider(probe, panes_provider)

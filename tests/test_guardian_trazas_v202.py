@@ -508,3 +508,83 @@ def test_guardian_methods_are_exposed_to_the_window() -> None:
         bridge.core_kernel.close()
     assert {"guardian_capture_snapshot", "guardian_attach_page_trail"} <= names
     assert "panes_snapshot" not in names and "guardian_ui" not in names
+
+
+# -- el guardián no depende de la ventana para actuar (cuelgue real 2026-12-01) ---------------------------------------
+
+
+class _DeafWin(_Win):
+    """Ventana cuyo hilo gráfico no atiende: `get_current_url` espera a que se mate el proceso web."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+
+    def get_current_url(self) -> str:
+        self.release.wait(30.0)
+        return "file:///app/index.html"
+
+
+def test_hard_action_kills_first_and_never_waits_for_a_window_that_does_not_answer(tmp_path: Path) -> None:
+    window = _DeafWin()
+    killed: List[float] = []
+    g = build_window_guard(
+        window, "file:///fb.html", tmp_path, mode="reload", limit_mb=1000.0, hard_limit_mb=4096.0,
+        reload_delay_s=0.0, url_timeout_s=0.2,
+        kill_web_process=lambda: killed.append(time.monotonic()) or 1234,
+        snapshot_provider=lambda b: {"ok": 1},
+    )
+    g._probe_mb = lambda: 5000.0
+    started = time.monotonic()
+    try:
+        report = g.sample_once()
+        elapsed = time.monotonic() - started
+        assert report is not None and report["kind"] == "hard" and report["killed_pid"] == 1234
+        assert killed and killed[0] - started < 0.15  # mata antes de preguntar nada a la ventana
+        assert elapsed < 1.0 and list(tmp_path.glob("webview_runaway_*.json"))
+        for _ in range(100):  # sin respuesta de la ventana recarga con la dirección de respaldo
+            if "file:///fb.html" in window.loaded:
+                break
+            time.sleep(0.02)
+        assert "file:///fb.html" in window.loaded
+    finally:
+        window.release.set()
+
+
+def test_trip_action_does_not_block_the_guard_on_a_window_that_does_not_answer(tmp_path: Path) -> None:
+    window = _DeafWin()
+    g = build_window_guard(
+        window, "file:///fb.html", tmp_path, mode="reload", limit_mb=1000.0, reload_delay_s=0.0,
+        url_timeout_s=0.2, snapshot_provider=lambda b: {"ok": 1},
+    )
+    g._probe_mb = lambda: 1500.0
+    started = time.monotonic()
+    try:
+        report = g.sample_once()
+        assert report is not None and report["kind"] == "trip"
+        assert time.monotonic() - started < 2.0 + 0.5  # diagnóstico de página (1,5 s) + dirección (0,2 s) como mucho
+    finally:
+        window.release.set()
+
+
+# -- las líneas de comando de los informes no llevan secretos ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "parts, secret",
+    [
+        (["npm", "exec", "mcp-remote", "https://x.example/mcp", "--header", "X-Goog-Api-Key: AIzaSyDUMMYDUMMYDUMMYDUMMYDUMMY12345"], "AIzaSyDUMMY"),
+        (["node", "srv.mjs", "--token", "supersecretvalue"], "supersecretvalue"),
+        (["node", "srv.mjs", "--api-key=abc123xyz"], "abc123xyz"),
+        (["curl", "-H", "Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789"], "ghp_abcdefghij"),
+        (["python", "x.py", "PASSWORD=hunter2"], "hunter2"),
+    ],
+)
+def test_process_command_lines_are_redacted(parts: List[str], secret: str) -> None:
+    class _P:
+        def cmdline(self) -> List[str]:
+            return parts
+
+    out = snap._short_cmd(_P())
+    assert secret not in out and out  # queda el programa, sin el valor secreto
+    assert snap.redact_text(" ".join(parts)).count(secret) == 0
