@@ -351,7 +351,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     from src.app.webview_guard import build_window_guard
     from src.runtime.paths import get_user_data_dir
 
-    window_guard = build_window_guard(window, target_url, Path(get_user_data_dir()) / "diagnostics")
+    guardian_ui = getattr(api, "guardian_ui", None)
+    window_guard = build_window_guard(
+        window,
+        target_url,
+        Path(get_user_data_dir()) / "diagnostics",
+        panes_provider=guardian_ui.panes_snapshot if guardian_ui is not None else None,
+    )
     window_guard.start()
 
     try:

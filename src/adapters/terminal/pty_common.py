@@ -26,6 +26,8 @@ from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Tuple, U
 
 import psutil
 
+from src.runtime.breadcrumbs import arm_watch, crumb
+
 from src.adapters.terminal.cli_catalog import (
     CliCatalogService,
     CliSpec,
@@ -50,6 +52,7 @@ DEFAULT_MIN_AVAILABLE_MB = 1024  # admision por memoria: MemAvailable minima par
 MAX_PANES_SETTING_NAMESPACE = "terminal_matrix"
 MAX_PANES_SETTING_KEY = "max_panes"
 DEFAULT_RING_BYTES = 262144  # 256 KB
+_BIG_POLL_CHARS = 65536  # un sondeo que devuelve más de esto deja una marca para el guardián
 DEFAULT_MANUAL_COMMAND = "mcp2p --mcp-server --transport streamable-http --host 127.0.0.1 --port 8765"
 
 # Shell por defecto del perfil `custom_shell`: `$SHELL` en POSIX, `%COMSPEC%` (cmd.exe) en Windows.
@@ -147,6 +150,28 @@ def read_process_rss_mb(pid: Optional[int]) -> float:
         return round(max(0, int(rss_bytes)) / (1024.0 * 1024.0), 3)
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
         return 0.0
+
+
+def process_tree_usage(pid: Optional[int]) -> Tuple[float, int, float]:
+    """(RSS en MiB, nº de procesos, CPU acumulada en s) del proceso y todos sus descendientes; ceros si no existe."""
+    if not pid or pid <= 0:
+        return 0.0, 0, 0.0
+    try:
+        root = psutil.Process(int(pid))
+        procs = [root] + root.children(recursive=True)
+    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+        return 0.0, 0, 0.0
+    rss = cpu = 0.0
+    count = 0
+    for proc in procs:
+        try:
+            rss += proc.memory_info().rss
+            times = proc.cpu_times()
+            cpu += times.user + times.system
+            count += 1
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+            continue
+    return round(rss / (1024.0 * 1024.0), 1), count, round(cpu, 1)
 
 
 class PtyOutputRingBuffer:
@@ -813,6 +838,48 @@ class PtyHostBase:
             snapshot = list(self._sessions.values())
         return [self._serialize_session(s) for s in snapshot]
 
+    def resource_snapshot(self) -> List[Dict[str, Any]]:
+        """Qué ocupa cada terminal (para el guardián de la ventana): árbol de procesos del CLI y buffer de salida.
+
+        Nunca lanza: una terminal que no se puede leer aparece con `error`."""
+        with self._lock:
+            sessions = list(self._sessions.values())
+        now = time.monotonic()
+        rows: List[Dict[str, Any]] = []
+        for session in sessions:
+            try:
+                alive = session.is_alive()
+                tree_rss, tree_procs, tree_cpu = process_tree_usage(session.pid) if alive else (0.0, 0, 0.0)
+                buffer = session.buffer
+                last_out = getattr(session, "last_output_at", 0.0)
+                last_in = getattr(session, "last_input_at", 0.0)
+                reader = getattr(session, "reader_thread", None)
+                rows.append(
+                    {
+                        "pane_id": session.pane_id,
+                        "session_id": session.session_id,
+                        "cli_profile": session.cli_profile,
+                        "role": session.role,
+                        "pid": session.pid,
+                        "alive": alive,
+                        "paused": bool(session.paused),
+                        "tree_rss_mb": tree_rss,
+                        "tree_processes": tree_procs,
+                        "tree_cpu_s": tree_cpu,
+                        "ring_bytes": buffer.total_bytes,
+                        "ring_max_bytes": buffer.max_bytes,
+                        "output_chunks": buffer.next_seq,
+                        "last_output_age_s": round(now - last_out, 1) if last_out else None,
+                        "last_input_age_s": round(now - last_in, 1) if last_in else None,
+                        "reader_alive": bool(reader.is_alive()) if reader is not None else None,
+                        "cols": session.cols,
+                        "rows": session.rows,
+                    }
+                )
+            except Exception as exc:  # una terminal ilegible no debe impedir el informe de las demás
+                rows.append({"pane_id": getattr(session, "pane_id", None), "error": f"{type(exc).__name__}: {exc}"})
+        return rows
+
     def spawn_session(
         self,
         pane_id: Any = 1,
@@ -952,14 +1019,20 @@ class PtyHostBase:
             ) + sum(1 for pane_key in self._spawning if pane_key != norm_pane)
             self._spawning.add(norm_pane)
 
+        crumb("pty.spawn.begin", pane=norm_pane, cli=cli_profile, role=role)
+        arm_watch("pty.spawn", 15.0)  # arrancar un CLI cuesta ~200 % de CPU unos segundos: vigilar de cerca
         try:
-            return self._spawn_reserved(
+            result = self._spawn_reserved(
                 norm_pane=norm_pane, pane_index=pane_index, stale_session=stale_session,
                 alive_others=alive_others, cli_profile=cli_profile, role=role, resolved_cmd=resolved_cmd,
                 resolved_cwd=resolved_cwd, cols_int=cols_int, rows_int=rows_int, env_overrides=env_overrides,
                 hub_url=hub_url, session_token=session_token, node_uuid=node_uuid, use_trampoline=use_trampoline,
                 launch_spec=launch_spec, launch_request=launch_request,
             )
+            if isinstance(result, dict):
+                ok = bool(result.get("success"))
+                crumb("pty.spawn.ok" if ok else "pty.spawn.fail", pane=norm_pane, pid=result.get("pid"), code=result.get("code"))
+            return result
         finally:
             with self._lock:
                 self._spawning.discard(norm_pane)
@@ -1076,6 +1149,11 @@ class PtyHostBase:
             }
 
         delta = session.buffer.poll_since(since_seq)
+        if delta.get("truncated") or len(delta.get("text") or "") >= _BIG_POLL_CHARS:
+            crumb(
+                "pty.poll.big", pane=norm_pane, chars=len(delta.get("text") or ""), truncated=bool(delta.get("truncated")),
+                since=since_seq,
+            )
         alive = session.is_alive()
         exit_code = session.exit_code()
         activity = self._compute_session_activity(session)
@@ -1107,6 +1185,7 @@ class PtyHostBase:
                 "already_closed": True,
             }
 
+        crumb("pty.close", pane=norm_pane, pid=session.pid)
         exit_code = self._shutdown_session(session)
         return {
             "success": True,

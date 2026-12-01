@@ -1,3 +1,4 @@
+import { noteTrail } from '../../diagnosticsTrail';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -92,6 +93,7 @@ export function acquireTerminal(paneId, { sessionId = '', cols = 100, rows = 28 
   };
   term.registerLinkProvider(createUrlLinkProvider(term, (url) => entry.onOpenUrl?.(url)));
   entries.set(paneId, entry);
+  noteTrail('term.acquire', { pane: paneId, cols, rows });
   return entry;
 }
 
@@ -107,6 +109,7 @@ export function attachTerminal(entry, container) {
     entry.term.open(entry.host);
     entry.opened = true;
   }
+  noteTrail('term.attach', { pane: entry.paneId });
 }
 
 /** Saca el elemento de la terminal del DOM sin destruir la instancia. */
@@ -114,6 +117,7 @@ export function detachTerminal(entry, container) {
   if (!entry) return;
   if (entry.host.parentNode && (!container || entry.host.parentNode === container)) {
     entry.host.parentNode.removeChild(entry.host);
+    noteTrail('term.detach', { pane: entry.paneId });
   }
 }
 
@@ -121,6 +125,7 @@ export function disposeTerminal(paneId) {
   const entry = entries.get(paneId);
   if (!entry) return;
   entries.delete(paneId);
+  noteTrail('term.dispose', { pane: paneId });
   entry.disposed = true;
   entry.onOpenUrl = null;
   detachTerminal(entry);
@@ -158,6 +163,7 @@ export function noteTerminalInput(entry, data) {
   if (!stats) return;
   stats.inputEvents += 1;
   stats.inputBytes += String(data ?? '').length;
+  noteTrail('term.in', { pane: entry.paneId, bytes: String(data ?? '').length });
   stats.lastInputs.push(escapeControls(data).slice(0, MAX_INPUT_PREVIEW));
   if (stats.lastInputs.length > MAX_LAST_INPUTS) stats.lastInputs.shift();
 }
@@ -168,6 +174,7 @@ export function noteTerminalOutput(entry, bytes) {
   if (!stats) return;
   stats.outputWrites += 1;
   stats.outputBytes += Number(bytes) || 0;
+  noteTrail('term.out', { pane: entry.paneId, bytes: Number(bytes) || 0 });
 }
 
 /** Instantanea de cada terminal para el informe del guardian. Nunca lanza. */
@@ -181,6 +188,7 @@ export function collectTerminalDiagnostics() {
         cols: entry.term?.cols,
         rows: entry.term?.rows,
         bufferLines: buffer ? buffer.length : null,
+        domNodes: entry.host ? entry.host.getElementsByTagName('*').length : null,
         disposed: Boolean(entry.disposed),
         ...entry.stats
       });

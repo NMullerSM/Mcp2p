@@ -21,6 +21,7 @@ describe('diagnóstico de terminales', () => {
     noteTerminalOutput(entry, 300);
     const [t] = collectTerminalDiagnostics();
     expect(t).toMatchObject({ paneId: 'pane_2', inputEvents: 3, inputBytes: 15, outputBytes: 1500, outputWrites: 2 });
+    expect(typeof t.domNodes).toBe('number');
     expect(t.lastInputs).toEqual(['\\x1b[<35;12;7M', '\\x1b[I', 'a']);
   });
 

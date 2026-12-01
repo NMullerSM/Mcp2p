@@ -6,6 +6,7 @@ import { RoleChip } from './RoleChip';
 import { AgentStateBadge } from './AgentStateBadge';
 import { acquireTerminal, attachTerminal, detachTerminal, noteTerminalInput } from './terminalRegistry';
 import { createTerminalInputFilter } from './terminalInputFilter';
+import { noteTrail } from '../../diagnosticsTrail';
 import './terminal.css';
 
 // Superficie fija de terminal: negra y sin la estetica de la aplicacion, en cualquier tema.
@@ -288,6 +289,7 @@ export function TerminalPane({
       const { cols, rows } = term;
       if (cols !== entry.ptySize.cols || rows !== entry.ptySize.rows) {
         entry.ptySize = { cols, rows };
+        noteTrail('term.resize', { pane: paneId, cols, rows });
         latest.current.onResize?.(paneId, cols, rows);
       }
     };

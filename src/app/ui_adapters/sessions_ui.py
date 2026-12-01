@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.adapters.terminal.cli_catalog import current_platform
 from src.app.ui_adapters import _BaseUIAdapter
+from src.runtime.breadcrumbs import arm_watch, crumb
 from src.app.ui_adapters.pane_lifecycle import PaneSpawnedEvent
 from src.core.services.terminal_session_service import (
     VALID_RESTORE_POLICIES,
@@ -316,8 +317,12 @@ class SessionsUIAdapter(_BaseUIAdapter):
                 if proj in jobs:
                     return _fail("RESTORE_ALREADY_RUNNING", "Ya hay una restauración en curso en este proyecto.")
                 jobs[proj] = cancel
+            crumb("restore.begin", project=proj, slots=sorted(wanted) if wanted is not None else "all")
+            arm_watch("restore", 60.0)  # restaurar abre varios CLIs seguidos: vigilar de cerca mientras dure
             try:
-                return self._run_restore(proj, wanted, include_handled, service, cancel)
+                result = self._run_restore(proj, wanted, include_handled, service, cancel)
+                crumb("restore.end", project=proj, cancelled=bool(result.get("cancelled")), code=result.get("code"))
+                return result
             finally:
                 with self._restore_jobs_lock:
                     jobs.pop(proj, None)
@@ -379,6 +384,7 @@ class SessionsUIAdapter(_BaseUIAdapter):
 
                 spawn_mode = "none" if item.resume_mode == "fresh" else item.resume_mode
                 spawn_sid = item.cli_session_id if item.resume_mode == "by_id" else None
+                crumb("restore.pane.begin", slot=item.pane_slot, cli=item.cli_id, mode=item.resume_mode)
                 spawn_res = extensions.pty_spawn_pane(
                     pane_id=item.pane_slot,
                     cli_profile=item.cli_id,
@@ -390,6 +396,7 @@ class SessionsUIAdapter(_BaseUIAdapter):
                 )
                 spawned_count += 1
                 ok = bool(spawn_res.get("success"))
+                crumb("restore.pane.ok" if ok else "restore.pane.fail", slot=item.pane_slot, code=spawn_res.get("code"))
                 entry: Dict[str, Any] = {
                     "pane_slot": item.pane_slot,
                     "ok": ok,
@@ -405,6 +412,7 @@ class SessionsUIAdapter(_BaseUIAdapter):
                 self._watch_resumed_early_exit(terminal, proj, resumed_entries, service, cancel)
 
             if cancel.is_set():
+                crumb("restore.cancelled", project=proj)
                 closed = self._close_opened_by_job(extensions, results)
                 return {
                     "success": True,
