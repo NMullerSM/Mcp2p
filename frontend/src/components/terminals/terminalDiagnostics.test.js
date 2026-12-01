@@ -2,6 +2,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { acquireTerminal, disposeAllTerminals, noteTerminalInput, noteTerminalOutput, collectTerminalDiagnostics } from './terminalRegistry';
 import { installDiagnostics } from '../../diagnostics';
+import { recentTrail, resetTrail } from '../../diagnosticsTrail';
+import { Terminal } from './xtermTestDouble';
 
 vi.mock('@xterm/xterm', () => import('./xtermTestDouble'));
 vi.mock('@xterm/addon-fit', () => import('./xtermTestDouble'));
@@ -41,5 +43,18 @@ describe('diagnóstico de terminales', () => {
     expect(typeof snap.domNodes).toBe('number');
     expect(snap.terminals.map((t) => t.paneId)).toEqual(['pane_3']);
     expect(typeof snap.at).toBe('number');
+  });
+
+  it('anota en el rastro una cuenta enorme de «repetir carácter» (CSI n b) sin impedir que xterm la atienda', () => {
+    resetTrail();
+    const entry = acquireTerminal('pane_2', { sessionId: 's1' });
+    const [handler] = entry.term.csiHandlers.b;
+    expect(handler([30])).toBe(false); // una cuenta normal no deja marca
+    expect(recentTrail().filter((e) => e.kind === 'term.rep.big')).toEqual([]);
+    expect(handler([2147483647])).toBe(false); // false = xterm sigue con su manejador (solo se observa)
+    expect(handler([[1500000000]])).toBe(false); // subparametros
+    const marks = recentTrail().filter((e) => e.kind === 'term.rep.big');
+    expect(marks.map((m) => [m.pane, m.n])).toEqual([['pane_2', 2147483647], ['pane_2', 1500000000]]);
+    expect(Terminal.instances.length).toBeGreaterThan(0);
   });
 });

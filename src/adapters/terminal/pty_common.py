@@ -26,7 +26,9 @@ from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Tuple, U
 
 import psutil
 
+from src.adapters.terminal.csi_watch import escape_controls, scan_big_csi
 from src.runtime.breadcrumbs import arm_watch, crumb
+from src.runtime.redaction import redact_text
 
 from src.adapters.terminal.cli_catalog import (
     CliCatalogService,
@@ -838,6 +840,17 @@ class PtyHostBase:
             snapshot = list(self._sessions.values())
         return [self._serialize_session(s) for s in snapshot]
 
+    @staticmethod
+    def _ring_findings(buffer: Any) -> Dict[str, Any]:
+        """Del buffer de salida: secuencias con cuenta enorme y el final (escapado) de lo último que escribió el CLI."""
+        try:
+            text = buffer.poll_since(0).get("text") or ""
+            out: Dict[str, Any] = {"big_csi": scan_big_csi(text)}
+            out["tail"] = redact_text(escape_controls(text[-300:]))
+            return out
+        except Exception as exc:
+            return {"ring_scan_error": f"{type(exc).__name__}: {exc}"}
+
     def resource_snapshot(self) -> List[Dict[str, Any]]:
         """Qué ocupa cada terminal (para el guardián de la ventana): árbol de procesos del CLI y buffer de salida.
 
@@ -874,6 +887,7 @@ class PtyHostBase:
                         "reader_alive": bool(reader.is_alive()) if reader is not None else None,
                         "cols": session.cols,
                         "rows": session.rows,
+                        **self._ring_findings(buffer),
                     }
                 )
             except Exception as exc:  # una terminal ilegible no debe impedir el informe de las demás
@@ -1154,6 +1168,13 @@ class PtyHostBase:
                 "pty.poll.big", pane=norm_pane, chars=len(delta.get("text") or ""), truncated=bool(delta.get("truncated")),
                 since=since_seq,
             )
+        for hit in scan_big_csi(delta.get("text") or ""):
+            # Hipótesis del bloqueo de la ventana: xterm repite `CSI n b` n veces de forma síncrona (ver csi_watch.py).
+            crumb(
+                "pty.csi.big", pane=norm_pane, cli=getattr(session, "cli_profile", None), n=hit["n"], final=hit["final"],
+                ctx=redact_text(hit["ctx"]), since=since_seq,
+            )
+            arm_watch("pty.csi.big", 30.0)
         alive = session.is_alive()
         exit_code = session.exit_code()
         activity = self._compute_session_activity(session)

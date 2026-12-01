@@ -19,6 +19,13 @@ export class Terminal {
     this.dataListeners = new Set();
     this.keyHandler = null;
     this.linkProviders = [];
+    this.csiHandlers = {};
+    this.parser = {
+      registerCsiHandler: (id, handler) => {
+        (this.csiHandlers[id.final] = this.csiHandlers[id.final] || []).push(handler);
+        return { dispose() {} };
+      }
+    };
     this.element = null;
     this.textarea = null;
     this.focusCalls = 0;

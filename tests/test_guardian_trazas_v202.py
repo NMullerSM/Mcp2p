@@ -588,3 +588,51 @@ def test_process_command_lines_are_redacted(parts: List[str], secret: str) -> No
     out = snap._short_cmd(_P())
     assert secret not in out and out  # queda el programa, sin el valor secreto
     assert snap.redact_text(" ".join(parts)).count(secret) == 0
+
+
+# -- secuencias de control con cuenta enorme (hipótesis del bloqueo de xterm: `CSI n b` reserva n celdas) ---------------
+
+
+def test_scan_big_csi_finds_huge_counts_and_ignores_normal_sequences() -> None:
+    from src.adapters.terminal.csi_watch import scan_big_csi
+
+    normal = "\x1b[38;2;255;100;0m\x1b[10;20H\x1b[2J\x1b[?1049h\x1b[5000C hola"
+    assert scan_big_csi(normal) == []
+    hits = scan_big_csi("antes\x1b[1m x\x1b[2147483647b despues\x1b[99999C")
+    assert [(h["n"], h["final"]) for h in hits] == [(2147483647, "b"), (99999, "C")]
+    assert "\\x1b[2147483647b" in hits[0]["ctx"] and len(hits[0]["ctx"]) <= 120  # contexto escapado y acotado
+    many = "\x1b[100000b" * 50
+    assert len(scan_big_csi(many)) <= 5  # nunca inunda el informe
+
+
+def test_a_poll_with_a_huge_csi_count_leaves_a_crumb(tmp_path: Path) -> None:
+    from src.adapters.terminal import pty_common
+
+    class _Session:
+        pane_id, session_id, pid, paused, cli_profile = "pane_1", "sess_1", 0, False, "opencode"
+
+        def __init__(self) -> None:
+            self.buffer = pty_common.PtyOutputRingBuffer(max_bytes=400_000)
+
+        def is_alive(self) -> bool:
+            return False
+
+        def exit_code(self) -> int:
+            return 0
+
+    host = pty_common.PtyHostBase.__new__(pty_common.PtyHostBase)
+    session = _Session()
+    host._lock = threading.RLock()
+    host._sessions = {"pane_1": session}
+    host.max_panes_value = 4
+    host._normalize_pane = lambda pane: ("pane_1", 1)  # type: ignore[method-assign]
+    host._compute_session_activity = lambda s: {"state": "exited", "source": "process_state", "idle": False}  # type: ignore[method-assign]
+    bc.BREADCRUMBS.clear()
+    session.buffer.append("\x1b[31mnormal\x1b[0m\x1b[10;5H")
+    host.poll_output("pane_1", 0)
+    assert not [c for c in bc.BREADCRUMBS.recent() if c["kind"] == "pty.csi.big"]
+    session.buffer.append("x\x1b[1500000000b")
+    host.poll_output("pane_1", 0)
+    marks = [c for c in bc.BREADCRUMBS.recent() if c["kind"] == "pty.csi.big"]
+    assert marks and marks[0]["pane"] == "pane_1" and marks[0]["n"] == 1500000000 and marks[0]["final"] == "b"
+    assert marks[0]["cli"] == "opencode"
