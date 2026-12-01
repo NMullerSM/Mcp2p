@@ -8,6 +8,7 @@ de procesos del árbol de MCP2P, detalle del proceso web (memoria y hilos más a
 from __future__ import annotations
 
 import os
+import re
 import sys
 import threading
 import time
@@ -44,12 +45,34 @@ def thread_stacks(max_frames: int = 18, max_threads: int = _MAX_STACK_THREADS) -
     return out[: int(max_threads)]
 
 
+_SECRET_WORD = r"(?:api[-_]?key|token|secret|passw(?:or)?d|pass|authorization|cookie|credential)"
+_REDACTIONS = (
+    # `Nombre-Clave: valor`, `CLAVE=valor`, `--token=valor`
+    (re.compile(rf"(?i)([\w-]*{_SECRET_WORD}[\w-]*\s*[:=]\s*)(?:bearer\s+)?\S+"), r"\1<oculto>"),
+    # `--token valor`
+    (re.compile(rf"(?i)(--?[\w-]*{_SECRET_WORD}[\w-]*\s+)(?!-)\S+"), r"\1<oculto>"),
+    # `Bearer valor`
+    (re.compile(r"(?i)(bearer\s+)\S+"), r"\1<oculto>"),
+    # claves con forma conocida, estén donde estén
+    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AIza[0-9A-Za-z_-]{20,})"), "<oculto>"),
+)
+
+
+def redact_text(text: str) -> str:
+    """Quita claves, tokens y contraseñas de una línea de comando antes de guardarla en un informe."""
+    for pattern, replacement in _REDACTIONS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def _short_cmd(proc: Any) -> str:
     try:
         parts = proc.cmdline()
     except Exception:
         return ""
-    text = " ".join(parts[:4])
+    # Se oculta sobre la línea completa (un valor puede quedar fuera del recorte) y luego se acorta.
+    text = redact_text(" ".join(parts))
+    text = " ".join(text.split(" ")[:6])
     return text if len(text) <= _MAX_CMD else text[: _MAX_CMD - 1] + "…"
 
 
