@@ -8,7 +8,6 @@ de procesos del árbol de MCP2P, detalle del proceso web (memoria y hilos más a
 from __future__ import annotations
 
 import os
-import re
 import sys
 import threading
 import time
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.runtime.breadcrumbs import BREADCRUMBS
+from src.runtime.redaction import redact_text
 
 _MAX_STACK_THREADS = 80
 _PRIORITY_THREADS = ("MainThread", "pty-", "webview-guard", "cli-measure", "restore")
@@ -43,26 +43,6 @@ def thread_stacks(max_frames: int = 18, max_threads: int = _MAX_STACK_THREADS) -
     # Los hilos que interesan al guardián (terminales, restauración, medición) van primero y no se pierden por el tope.
     out.sort(key=lambda s: (0 if s["name"].startswith(_PRIORITY_THREADS) else 1, s["name"]))
     return out[: int(max_threads)]
-
-
-_SECRET_WORD = r"(?:api[-_]?key|token|secret|passw(?:or)?d|pass|authorization|cookie|credential)"
-_REDACTIONS = (
-    # `Nombre-Clave: valor`, `CLAVE=valor`, `--token=valor`
-    (re.compile(rf"(?i)([\w-]*{_SECRET_WORD}[\w-]*\s*[:=]\s*)(?:bearer\s+)?\S+"), r"\1<oculto>"),
-    # `--token valor`
-    (re.compile(rf"(?i)(--?[\w-]*{_SECRET_WORD}[\w-]*\s+)(?!-)\S+"), r"\1<oculto>"),
-    # `Bearer valor`
-    (re.compile(r"(?i)(bearer\s+)\S+"), r"\1<oculto>"),
-    # claves con forma conocida, estén donde estén
-    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AIza[0-9A-Za-z_-]{20,})"), "<oculto>"),
-)
-
-
-def redact_text(text: str) -> str:
-    """Quita claves, tokens y contraseñas de una línea de comando antes de guardarla en un informe."""
-    for pattern, replacement in _REDACTIONS:
-        text = pattern.sub(replacement, text)
-    return text
 
 
 def _short_cmd(proc: Any) -> str:

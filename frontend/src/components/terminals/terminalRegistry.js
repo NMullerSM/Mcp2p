@@ -1,4 +1,6 @@
-import { noteTrail } from '../../diagnosticsTrail';
+import { flushTrail, noteTrail } from '../../diagnosticsTrail';
+
+const BIG_REPEAT_COUNT = 10000;
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -66,6 +68,18 @@ export function acquireTerminal(paneId, { sessionId = '', cols = 100, rows = 28 
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
+  // Hipotesis del bloqueo de la ventana: xterm 5.5 atiende `CSI n b` (repetir el ultimo caracter) reservando n celdas y
+  // repitiendo n veces de forma sincrona, sin tope. Solo se observa (devuelve false: xterm sigue con el suyo) y, si n es
+  // absurdo, se anota y se guarda el rastro AHORA, porque despues la pagina puede no volver a ejecutar nada.
+  term.parser?.registerCsiHandler?.({ final: 'b' }, (params) => {
+    const first = Array.isArray(params?.[0]) ? params[0][0] : params?.[0];
+    const n = Number(first) || 0;
+    if (n >= BIG_REPEAT_COUNT) {
+      noteTrail('term.rep.big', { pane: paneId, n });
+      flushTrail();
+    }
+    return false;
+  });
 
   const host = document.createElement('div');
   host.className = 'mcp-xterm-host';
