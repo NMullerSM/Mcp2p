@@ -67,6 +67,26 @@ class InertJsApi:
         return []
 
 
+_PANE_FIRST_ARG_METHODS = frozenset(
+    {
+        "pty_write_input", "pty_resize_pane", "pty_poll_output", "pty_pause_pane", "pty_close_pane", "pty_spawn_pane",
+        "pty_relaunch_pane", "pty_set_auto_relay", "pty_set_pane_role", "pty_get_pane_role", "pty_set_delivery_mode",
+        "pty_set_delivery_batch",
+    }
+)
+
+
+def _rpc_pane_key(method_name: str, args: Tuple[Any, ...], kwargs: Dict[str, Any]) -> Tuple[Optional[str], int]:
+    """(panel, bytes de entrada) de una llamada `pty_*` para el desglose por terminal del guardián; (None, 0) si no aplica."""
+    if method_name not in _PANE_FIRST_ARG_METHODS:
+        return None, 0
+    pane = args[0] if args else kwargs.get("pane_id")
+    if not isinstance(pane, (str, int)) or isinstance(pane, bool):
+        return None, 0
+    data = args[1] if len(args) > 1 else kwargs.get("data")
+    return str(pane), (len(data) if method_name == "pty_write_input" and isinstance(data, str) else 0)
+
+
 def _make_public_rpc(method_name: str, bound: Callable[..., Any]) -> Callable[..., Any]:
     """Funcion plana que PyWebView registra con `window.expose` bajo `method_name` (EGM-58/EGM-73).
 
@@ -81,8 +101,10 @@ def _make_public_rpc(method_name: str, bound: Callable[..., Any]) -> Callable[..
             result = bound(*args, **kwargs)
             return result
         finally:
-            # Contador barato para el guardián de la ventana: qué métodos se llaman más y cuánto texto devuelven.
-            RPC_STATS.record(method_name, result_text_bytes(result))
+            # Contador barato para el guardián de la ventana: qué métodos se llaman más, cuánto texto devuelven y,
+            # en las llamadas de terminal, de qué panel (primer argumento) y cuánta entrada llevaron.
+            key, in_bytes = _rpc_pane_key(method_name, args, kwargs)
+            RPC_STATS.record(method_name, result_text_bytes(result), key=key, in_bytes=in_bytes)
 
     _rpc.__name__ = method_name
     _rpc.__qualname__ = method_name
@@ -192,6 +214,10 @@ class ApiBridge:
         self.confirm_gate = ConfirmationGate(self.confirmations, self.db)
         self.confirmations_ui = ConfirmationsUIAdapter(self)
         # --- fin WP-9 ---
+        # --- v2.0.2: guardián de la ventana con trazas ---
+        from src.app.ui_adapters.guardian_ui import GuardianUIAdapter
+
+        self.guardian_ui = GuardianUIAdapter(self)
 
     # ==========================
     # Helpers internos preservados para compatibilidad y concurrencia
@@ -887,6 +913,12 @@ class ApiBridge:
 
     def pty_cancel_restore(self, project_uuid: Optional[str] = None) -> Dict[str, Any]:
         return self.sessions_ui.pty_cancel_restore(project_uuid=project_uuid)
+
+    def guardian_capture_snapshot(self, page_diag: Any = None) -> Dict[str, Any]:
+        return self.guardian_ui.guardian_capture_snapshot(page_diag)
+
+    def guardian_attach_page_trail(self, trail: Any = None) -> Dict[str, Any]:
+        return self.guardian_ui.guardian_attach_page_trail(trail)
 
     def pty_get_restore_policy(self) -> Dict[str, Any]:
         return self.sessions_ui.pty_get_restore_policy()
