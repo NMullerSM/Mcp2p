@@ -686,3 +686,15 @@ def test_guardian_beacon_is_exposed_and_stores_what_the_page_sends() -> None:
         bridge._close_terminal_matrix()
         bridge.core_kernel.close()
     assert PAGE_BEACONS.recent()[-1]["kind"] == "term.resize"
+
+
+def test_ui_target_adds_the_mouse_off_flag_only_when_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.app import main as app_main
+
+    monkeypatch.delenv("MCP2P_TERM_MOUSE", raising=False)
+    base = app_main.get_ui_target()
+    assert "?" not in base
+    monkeypatch.setenv("MCP2P_TERM_MOUSE", "off")
+    assert app_main.get_ui_target() == base + "?term_mouse=off"
+    monkeypatch.setenv("MCP2P_TERM_MOUSE", "on")
+    assert app_main.get_ui_target() == base

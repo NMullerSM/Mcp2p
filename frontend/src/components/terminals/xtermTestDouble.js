@@ -22,7 +22,8 @@ export class Terminal {
     this.csiHandlers = {};
     this.parser = {
       registerCsiHandler: (id, handler) => {
-        (this.csiHandlers[id.final] = this.csiHandlers[id.final] || []).push(handler);
+        const key = `${id.prefix || ''}${id.final}`;
+        (this.csiHandlers[key] = this.csiHandlers[key] || []).push(handler);
         return { dispose() {} };
       }
     };

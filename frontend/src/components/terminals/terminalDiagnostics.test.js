@@ -57,4 +57,26 @@ describe('diagnóstico de terminales', () => {
     expect(marks.map((m) => [m.pane, m.n])).toEqual([['pane_2', 2147483647], ['pane_2', 1500000000]]);
     expect(Terminal.instances.length).toBeGreaterThan(0);
   });
+
+  it('con ?term_mouse=off descarta los avisos de seguimiento de raton de la TUI (prueba A/B del cuelgue) y deja pasar el resto', () => {
+    resetTrail();
+    window.history.pushState({}, '', '/?term_mouse=off');
+    try {
+      const entry = acquireTerminal('pane_3', { sessionId: 's1' });
+      const [handler] = entry.term.csiHandlers['?h'];
+      expect(handler([1000])).toBe(true); // lo atiende el filtro: xterm no activa el seguimiento
+      expect(handler([[1003]])).toBe(true);
+      expect(handler([1006, 1002])).toBe(true); // solo modos de raton
+      expect(handler([1049])).toBe(false); // pantalla alterna: lo atiende xterm
+      expect(handler([25, 1000])).toBe(false); // mezcla: no se toca
+      expect(recentTrail().filter((e) => e.kind === 'term.mouse.off').length).toBeGreaterThan(0);
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+
+  it('sin la bandera no se registra ningun filtro de raton', () => {
+    const entry = acquireTerminal('pane_4', { sessionId: 's1' });
+    expect(entry.term.csiHandlers['?h']).toBeUndefined();
+  });
 });
