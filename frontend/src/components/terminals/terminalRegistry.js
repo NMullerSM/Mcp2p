@@ -103,6 +103,22 @@ export function acquireTerminal(paneId, { sessionId = '', cols = 100, rows = 28 
     });
   }
 
+  // Observador de modos DEC privados (foco ?1004, pegado ?2004, pantalla alterna ?1049, raton...): solo anota que pide la TUI
+  // de cada panel y deja pasar todo a xterm (devuelve false). Se registra DESPUES del filtro A/B para que corra primero.
+  const modes = new Set();
+  ['h', 'l'].forEach((final) => {
+    term.parser?.registerCsiHandler?.({ prefix: '?', final }, (params) => {
+      (params || []).forEach((p) => {
+        const mode = Number(Array.isArray(p) ? p[0] : p);
+        if (!Number.isFinite(mode)) return;
+        if (final === 'h') modes.add(mode);
+        else modes.delete(mode);
+        noteTrail('term.mode', { pane: paneId, mode, on: final === 'h' ? 1 : 0 });
+      });
+      return false;
+    });
+  });
+
   const host = document.createElement('div');
   host.className = 'mcp-xterm-host';
   host.setAttribute('data-pane', paneId);
@@ -113,6 +129,8 @@ export function acquireTerminal(paneId, { sessionId = '', cols = 100, rows = 28 
     term,
     fit,
     host,
+    // Modos DEC privados que la TUI tiene pedidos ahora (diagnostico del cuelgue).
+    modes,
     opened: false,
     disposed: false,
     // Siguiente seq que se pide a pty_poll_output (cursor de lectura de esta sesion).

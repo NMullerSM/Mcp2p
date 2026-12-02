@@ -321,6 +321,7 @@ export function TerminalPane({
         pane: paneId,
         cli: latest.current.pane.cliProfile,
         mouse: term.modes?.mouseTrackingMode ?? null,
+        modes: Array.from(entry.modes || []).sort((a, b) => a - b).join(','),
         bytes: 1
       });
     };
