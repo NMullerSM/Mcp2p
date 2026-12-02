@@ -6,6 +6,10 @@
 
 const URL_REGEX = /https?:\/\/[^\s<>"'`)\]]+/g;
 
+// Tope de filas de una linea logica (varias filas unidas por `isWrapped`). Una URL real cabe de sobra; el tope solo impide
+// que una pantalla degenerada convierta cada movimiento del raton en un recorrido enorme.
+const MAX_ROWS = 64;
+
 function splitTrailingPunctuation(rawUrl) {
   let clean = rawUrl;
   while (clean.length > 0 && /[.,;:!?]/.test(clean[clean.length - 1])) {
@@ -46,17 +50,20 @@ export function createUrlLinkProvider(term, onOpenUrl, onStat) {
       }
       const cols = term.cols || 80;
       // Fila inicial de la linea logica (indices 0-based en getLine).
+      // OJO: en la pantalla alterna xterm usa una lista circular y `getLine(i)` devuelve una fila REAL para cualquier `i`
+      // (nunca `undefined`), asi que el final de la pantalla se decide con `buffer.length`, no con `getLine`.
+      const total = Number.isFinite(buffer.length) ? buffer.length : Infinity;
       let first = bufferLineNumber - 1;
-      while (first > 0 && buffer.getLine(first)?.isWrapped) first -= 1;
+      for (let up = 0; up < MAX_ROWS && first > 0 && buffer.getLine(first)?.isWrapped; up += 1) first -= 1;
       let text = '';
       let last = first;
       let rows = 0;
-      for (let row = first; ; row += 1) {
+      for (let row = first; row < total && rows < MAX_ROWS; row += 1) {
         const line = buffer.getLine(row);
         if (!line) break;
         last = row;
         rows += 1;
-        const next = buffer.getLine(row + 1);
+        const next = row + 1 < total ? buffer.getLine(row + 1) : undefined;
         const wrapsOn = Boolean(next?.isWrapped);
         // Las filas intermedias se leen completas para conservar las columnas; la ultima, sin cola.
         text += line.translateToString(!wrapsOn).padEnd(wrapsOn ? cols : 0, ' ');
