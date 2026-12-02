@@ -69,4 +69,5 @@ pythonpath = ["."]
 markers = [
     "connector_available: la plataforma Windows simulada SI tiene conector ConPTY (doble de pywinpty)",
     "conpty: pruebas reales de ConPTY/pywinpty (solo Windows; `pytest -m conpty -v -rA`)",
+    "devkit: pruebas de integracion del modo de pruebas (abren una ventana real; se saltan sin pantalla)",
 ]
