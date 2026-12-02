@@ -698,3 +698,9 @@ def test_ui_target_adds_the_mouse_off_flag_only_when_asked(monkeypatch: pytest.M
     assert app_main.get_ui_target() == base + "?term_mouse=off"
     monkeypatch.setenv("MCP2P_TERM_MOUSE", "on")
     assert app_main.get_ui_target() == base
+    # Segundo interruptor A/B: sin proveedor de enlaces; los dos se pueden combinar.
+    monkeypatch.delenv("MCP2P_TERM_MOUSE", raising=False)
+    monkeypatch.setenv("MCP2P_TERM_LINKS", "off")
+    assert app_main.get_ui_target() == base + "?term_links=off"
+    monkeypatch.setenv("MCP2P_TERM_MOUSE", "off")
+    assert app_main.get_ui_target() == base + "?term_mouse=off&term_links=off"

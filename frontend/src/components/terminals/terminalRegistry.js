@@ -12,6 +12,15 @@ function mouseTrackingDisabled() {
     return false;
   }
 }
+
+/** Prueba A/B del cuelgue: `?term_links=off` (lo pone `MCP2P_TERM_LINKS=off`) no registra el proveedor de enlaces. */
+function linkDetectionDisabled() {
+  try {
+    return new URLSearchParams(window.location.search).get('term_links') === 'off';
+  } catch {
+    return false;
+  }
+}
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -145,7 +154,7 @@ export function acquireTerminal(paneId, { sessionId = '', cols = 100, rows = 28 
     // Diagnostico (guardian de la ventana): cuanto entra y sale y que se envio al PTY por ultima vez.
     stats: { inputEvents: 0, inputBytes: 0, outputBytes: 0, outputWrites: 0, lastInputs: [] }
   };
-  term.registerLinkProvider(createUrlLinkProvider(term, (url) => entry.onOpenUrl?.(url)));
+  if (!linkDetectionDisabled()) term.registerLinkProvider(createUrlLinkProvider(term, (url) => entry.onOpenUrl?.(url)));
   entries.set(paneId, entry);
   noteTrail('term.acquire', { pane: paneId, cols, rows });
   return entry;

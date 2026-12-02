@@ -216,9 +216,14 @@ def get_ui_target() -> str:
     # 1. Comprobar build compilado de React (Vite)
     react_dist = root_dir / "frontend" / "dist" / "index.html"
     if react_dist.exists():
-        # Prueba A/B del cuelgue de la ventana: `MCP2P_TERM_MOUSE=off` apaga el seguimiento de raton de las terminales.
-        suffix = "?term_mouse=off" if os.environ.get("MCP2P_TERM_MOUSE", "").strip().lower() in ("off", "0", "false") else ""
-        return react_dist.as_uri() + suffix
+        # Pruebas A/B del cuelgue de la ventana: `MCP2P_TERM_MOUSE=off` apaga el seguimiento de raton de las terminales y
+        # `MCP2P_TERM_LINKS=off` la deteccion de enlaces; se pueden combinar.
+        flags = [
+            f"{query}=off"
+            for env, query in (("MCP2P_TERM_MOUSE", "term_mouse"), ("MCP2P_TERM_LINKS", "term_links"))
+            if os.environ.get(env, "").strip().lower() in ("off", "0", "false")
+        ]
+        return react_dist.as_uri() + ("?" + "&".join(flags) if flags else "")
 
     # 2. Fallback a la UI clásica en src/ui
     vanilla_ui = root_dir / "src" / "ui" / "index.html"
