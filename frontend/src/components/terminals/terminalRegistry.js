@@ -1,6 +1,17 @@
 import { flushTrail, noteTrail } from '../../diagnosticsTrail';
 
 const BIG_REPEAT_COUNT = 10000;
+// Modos DEC de seguimiento de raton (X10, normal, boton, cualquier movimiento, UTF-8, SGR, urxvt, pixeles).
+const MOUSE_TRACKING_MODES = new Set([9, 1000, 1001, 1002, 1003, 1005, 1006, 1015, 1016]);
+
+/** Prueba A/B del cuelgue: `?term_mouse=off` en la URL (lo pone `MCP2P_TERM_MOUSE=off`) apaga el seguimiento de raton. */
+function mouseTrackingDisabled() {
+  try {
+    return new URLSearchParams(window.location.search).get('term_mouse') === 'off';
+  } catch {
+    return false;
+  }
+}
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -80,6 +91,17 @@ export function acquireTerminal(paneId, { sessionId = '', cols = 100, rows = 28 
     }
     return false;
   });
+
+  // Hipotesis del cuelgue: la ventana se bloqueaba al mover el raton sobre una TUI que pide seguimiento de «cualquier
+  // movimiento» (?1003h). Con la bandera, xterm nunca llega a activarlo: no manda informes de raton y la TUI no los recibe.
+  if (mouseTrackingDisabled()) {
+    term.parser?.registerCsiHandler?.({ prefix: '?', final: 'h' }, (params) => {
+      const modes = (params || []).map((p) => Number(Array.isArray(p) ? p[0] : p));
+      if (modes.length === 0 || !modes.every((m) => MOUSE_TRACKING_MODES.has(m))) return false;
+      noteTrail('term.mouse.off', { pane: paneId, mode: modes[0], bytes: 1 });
+      return true;
+    });
+  }
 
   const host = document.createElement('div');
   host.className = 'mcp-xterm-host';
