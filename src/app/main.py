@@ -380,6 +380,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     window_guard.start()
 
+    dev_services = None
+    if is_dev_mode():  # devkit: puente de desarrollo en loopback; ni se importa fuera del modo de pruebas
+        from src.app.devkit.services import start_dev_services
+
+        dev_services = start_dev_services(api)
+
     try:
         print(f"[MCP2P] Iniciando ventana de escritorio con PyWebView ({target_url})...")
         start_kwargs: dict[str, Any] = {"debug": args.debug}
@@ -393,6 +399,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         webview.start(**start_kwargs)
     finally:
         window_guard.stop()
+        if dev_services is not None:
+            from src.app.devkit.services import stop_dev_services
+
+            stop_dev_services(dev_services)
         if operator_ui is not None:
             operator_ui.stop_channel()
         if hasattr(api, "_close_terminal_matrix"):
