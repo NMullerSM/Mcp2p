@@ -14,7 +14,7 @@ from typing import Any, Dict
 
 import pytest
 
-from tools.devkit.instance import kill_sandbox_processes
+from tools.devkit.instance import kill_sandbox_processes, wait_for_inspector
 from tools.devkit.sandbox import Sandbox, create_sandbox, fingerprint_real_state, free_port
 
 MAX_SUN_PATH = 100  # mismo limite que src/mcp/operator_endpoint.py
@@ -134,3 +134,37 @@ def test_kill_sandbox_processes_kills_only_those_of_that_sandbox(tmp_path: Path)
         for proc in (mine, other, unrelated):
             proc.kill()
             proc.wait()
+
+
+def _http_server(body: bytes):
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_a: Any) -> None:
+            return
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    return httpd
+
+
+def test_wait_for_inspector_is_false_on_a_closed_port() -> None:
+    assert wait_for_inspector(free_port(), timeout=0.6) is False
+
+
+def test_wait_for_inspector_needs_the_page_to_be_listed() -> None:
+    no_page = _http_server(b"<html>Inspectable targets</html>")
+    with_page = _http_server(b"<html>/socket/1/1/WebPage</html>")
+    try:
+        assert wait_for_inspector(no_page.server_address[1], timeout=0.6) is False
+        assert wait_for_inspector(with_page.server_address[1], timeout=2.0) is True
+    finally:
+        no_page.shutdown()
+        with_page.shutdown()
