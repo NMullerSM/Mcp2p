@@ -118,6 +118,8 @@ import argparse
 import logging
 import platform
 
+from src.runtime.devmode import is_dev_mode, p2p_enabled
+
 logger = logging.getLogger("mcp2p.app.main")
 
 # Símbolos perezosos (evita importar aiortc/webview al importar main.py)
@@ -142,6 +144,18 @@ def _build_p2p_transport(signaling_url: str, node_crypto: Any) -> Any:
     return build_p2p_transport(signaling_url, node_crypto, adapter_cls=WebRTCTransportAdapter)
 
 
+def _start_p2p_if_enabled(p2p_network: Any, local_node: str, api: Any) -> bool:
+    """Arranca el listener LAN/P2P salvo en modo pruebas (devkit). Devuelve si arranco."""
+    if not p2p_enabled():
+        return False
+    p2p_network.start_listening(
+        local_node,
+        api._handle_peer_envelope,
+        handlers={"direct": api._handle_transport_message},
+    )
+    return True
+
+
 def _build_peer_network(api: Any, db: Any, local_node: str) -> Any:
     """Compone el `PeerNetworkPort` de producción vía `ApplicationFactory.create_peer_network`."""
     from src.core.factory import ApplicationFactory
@@ -150,7 +164,8 @@ def _build_peer_network(api: Any, db: Any, local_node: str) -> Any:
         node_uuid=local_node,
         crypto=api.crypto,
         db=db,
-        signaling_url=api.get_signaling_server_url(),
+        # Modo pruebas (devkit): sin servidor de señalizacion (URL vacia = transporte nulo); nunca sale a la red.
+        signaling_url=api.get_signaling_server_url() if p2p_enabled() else "",
         lan_port=int(os.environ.get("MCP2P_LAN_PORT", 42424)),
         transport_builder=_build_p2p_transport,
     )
@@ -223,6 +238,8 @@ def get_ui_target() -> str:
             for env, query in (("MCP2P_TERM_MOUSE", "term_mouse"), ("MCP2P_TERM_LINKS", "term_links"))
             if os.environ.get(env, "").strip().lower() in ("off", "0", "false")
         ]
+        if is_dev_mode():
+            flags.append("dev_mode=1")  # la ventana muestra el aviso «MODO DE PRUEBAS»
         return react_dist.as_uri() + ("?" + "&".join(flags) if flags else "")
 
     # 2. Fallback a la UI clásica en src/ui
@@ -300,11 +317,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if core_kernel is not None and hasattr(core_kernel, "register_connector"):
         from src.core.kernel import CoreKernel
         core_kernel.register_connector(CoreKernel.PORT_NETWORK, p2p_network, replace=True)
-    p2p_network.start_listening(
-        local_node,
-        api._handle_peer_envelope,
-        handlers={"direct": api._handle_transport_message},
-    )
+    _start_p2p_if_enabled(p2p_network, local_node, api)
     api.set_transport(p2p_network.get_connector("direct").transport)
     lan_connector = p2p_network.get_connector("lan")
 
