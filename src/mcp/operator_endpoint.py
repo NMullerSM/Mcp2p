@@ -22,6 +22,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from src.runtime.devmode import mcp2p_home
+
 SOCKET_ENV = "MCP2P_OPERATOR_SOCKET"
 ENDPOINT_ENV = "MCP2P_OPERATOR_ENDPOINT"
 HELLO_KEY = "mcp2p_operator_hello"
@@ -36,7 +38,7 @@ def default_transport() -> str:
 
 
 def run_dir() -> Path:
-    return Path.home() / ".mcp2p" / "run"
+    return mcp2p_home() / "run"
 
 
 def ensure_private_dir(path: Path) -> Path:

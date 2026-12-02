@@ -25,6 +25,8 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
+from src.runtime.devmode import mcp2p_home
+
 logger = logging.getLogger("mcp2p.crypto")
 
 
@@ -63,7 +65,7 @@ class NodeCryptoManager:
     SCRYPT_P = 1
 
     def __init__(self, key_path: Optional[Path | str] = None) -> None:
-        self.key_path = Path(key_path) if key_path else Path.home() / ".mcp2p" / "node_identity.key"
+        self.key_path = Path(key_path) if key_path else mcp2p_home() / "node_identity.key"
         self._private_key: Optional[ed25519.Ed25519PrivateKey] = None
         self._public_key: Optional[ed25519.Ed25519PublicKey] = None
         self._unlocked_until: Optional[float] = None

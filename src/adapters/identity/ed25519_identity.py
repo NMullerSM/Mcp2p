@@ -53,7 +53,9 @@ CERT_VALIDITY_MS = 365 * 24 * 60 * 60 * 1000
 
 
 def _default_base_dir() -> Path:
-    return Path.home() / ".mcp2p"
+    from src.runtime.devmode import mcp2p_home
+
+    return mcp2p_home()
 
 
 def _machine_id() -> bytes:
@@ -114,7 +116,10 @@ class DeviceKeyStore:
         self.device_id = device_id.strip()
         self.base_dir = Path(base_dir) if base_dir is not None else _default_base_dir()
         self._keyring_backend = keyring_backend
-        self._use_keyring = use_keyring
+        # Modo pruebas con MCP2P_HOME: la identidad vive en el sandbox, nunca en el llavero real del sistema.
+        from src.runtime.devmode import home_overridden
+
+        self._use_keyring = use_keyring and not home_overridden()
         self.storage: Optional[str] = None
         self.warning: Optional[str] = None
 
