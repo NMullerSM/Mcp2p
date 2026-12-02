@@ -45,6 +45,28 @@ def _test_auto_confirm_enabled() -> bool:
     return True
 
 
+def _dev_sandbox_auto_confirm(title: str, message: str) -> bool:
+    """Devkit (decision B): respuesta automatica SOLO en modo pruebas, con la base de datos dentro del sandbox y con la
+    auditoria escrita. Si la auditoria no se puede escribir NO se confirma (se pide el dialogo real). La regla EGM-82 de
+    arriba no se toca: fuera del sandbox y fuera de pytest un dialogo nunca se omite."""
+    from src.runtime.devmode import dev_auto_confirm_enabled
+
+    if not dev_auto_confirm_enabled():
+        return False
+    try:
+        from src.app.devkit.audit import default_audit
+
+        audit = default_audit()
+        if audit is None:
+            return False
+        audit.record("native_confirm.auto", title=title, message=message)
+    except Exception as exc:  # sin rastro de auditoria no hay confirmacion automatica
+        logger.warning("Confirmacion automatica del devkit descartada (auditoria no disponible): %s", exc)
+        return False
+    logger.warning("Confirmacion nativa respondida por el modo de pruebas (sandbox): %s", title)
+    return True
+
+
 class NativeConfirmationService:
     """Un dialogo nativo a la vez; el texto mostrado es SIEMPRE el que construye Python."""
 
@@ -72,6 +94,8 @@ class NativeConfirmationService:
         """`None` si el usuario acepto; si no, la respuesta de error `{success: False, code, message}`."""
         if _test_auto_confirm_enabled():
             logger.warning("Confirmacion nativa omitida por %s (solo pruebas): %s", TEST_AUTO_CONFIRM_ENV, title)
+            return None
+        if _dev_sandbox_auto_confirm(title, message):
             return None
         dialog = self.dialog or self._default_dialog()
         if dialog is None:
