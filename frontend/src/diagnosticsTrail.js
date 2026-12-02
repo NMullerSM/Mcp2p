@@ -72,6 +72,15 @@ function currentHeapMB() {
   }
 }
 
+/**
+ * Manda ahora mismo lo pendiente (sin esperar a BEACON_MS). Para los gestos que pueden ser el ultimo antes de un cuelgue:
+ * si la pagina se bloquea dentro del manejador siguiente, el temporizador ya no corre y ese gesto se perderia.
+ */
+export function flushBeacon() {
+  if (beaconTimer) clearTimeout(beaconTimer);
+  sendBeacon();
+}
+
 function sendBeacon() {
   beaconTimer = null;
   const batch = Array.from(pending, (event) => ({ ...event })).slice(-BEACON_MAX_BATCH);

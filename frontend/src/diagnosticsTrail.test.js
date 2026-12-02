@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { noteTrail, recentTrail, resetTrail, flushTrail, takeStoredTrail, sendPreviousTrail, startBeacon, stopBeacon } from './diagnosticsTrail';
+import { noteTrail, recentTrail, resetTrail, flushTrail, takeStoredTrail, sendPreviousTrail, startBeacon, stopBeacon, flushBeacon } from './diagnosticsTrail';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -128,5 +128,24 @@ describe('baliza de la página', () => {
     vi.advanceTimersByTime(300);
     await Promise.resolve();
     expect(rejecting.guardian_beacon).toHaveBeenCalledTimes(1);
+  });
+
+  it('flushBeacon manda lo pendiente al instante y no repite el envio del temporizador', () => {
+    const api = { guardian_beacon: vi.fn().mockResolvedValue({ success: true }) };
+    startBeacon(() => api);
+    noteTrail('pane.pointerdown', { pane: 'pane_3' });
+    expect(api.guardian_beacon).not.toHaveBeenCalled();
+    flushBeacon();
+    expect(api.guardian_beacon).toHaveBeenCalledTimes(1);
+    expect(api.guardian_beacon.mock.calls[0][0].map((e) => e.kind)).toEqual(['pane.pointerdown']);
+    vi.advanceTimersByTime(1000);
+    expect(api.guardian_beacon).toHaveBeenCalledTimes(1);
+    flushBeacon(); // sin nada nuevo no llama
+    expect(api.guardian_beacon).toHaveBeenCalledTimes(1);
+  });
+
+  it('flushBeacon sin puente no lanza', () => {
+    noteTrail('x.y', { pane: 'p' });
+    expect(() => flushBeacon()).not.toThrow();
   });
 });

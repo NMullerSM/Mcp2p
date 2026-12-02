@@ -6,7 +6,7 @@ import { RoleChip } from './RoleChip';
 import { AgentStateBadge } from './AgentStateBadge';
 import { acquireTerminal, attachTerminal, detachTerminal, noteTerminalInput } from './terminalRegistry';
 import { createTerminalInputFilter } from './terminalInputFilter';
-import { noteTrail } from '../../diagnosticsTrail';
+import { flushBeacon, noteTrail } from '../../diagnosticsTrail';
 import './terminal.css';
 
 // Superficie fija de terminal: negra y sin la estetica de la aplicacion, en cualquier tema.
@@ -16,6 +16,9 @@ const TERMINAL_BORDER = '#1e1f24';
 
 /** Debounce del redimensionado: el ResizeObserver dispara muchas veces mientras se arrastra. */
 export const RESIZE_DEBOUNCE_MS = 100;
+
+// Ultimo panel que recibio un gesto del usuario (compartido entre paneles; solo para el diagnostico de la baliza).
+const lastTouchedPane = { id: null };
 
 const MCP_BADGE_MAP = {
   injected: {
@@ -324,6 +327,10 @@ export function TerminalPane({
         modes: Array.from(entry.modes || []).sort((a, b) => a - b).join(','),
         bytes: 1
       });
+      // El primer contacto con un panel (clic, foco, o puntero que llega desde otro panel) sale al backend ya: si la pagina
+      // se cuelga en el manejador siguiente, el temporizador de la baliza no llega a correr y el gesto se perderia.
+      if (ev.type === 'pointerdown' || ev.type === 'focusin' || lastTouchedPane.id !== paneId) flushBeacon();
+      lastTouchedPane.id = paneId;
     };
     interactionEvents.forEach((type) => container.addEventListener(type, noteInteraction, { capture: true, passive: true }));
 
