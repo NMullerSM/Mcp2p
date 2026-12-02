@@ -66,18 +66,18 @@ def test_fixtures_are_executable_scripts_with_a_shebang(name: str) -> None:
     assert path.read_text(encoding="utf-8").startswith("#!/usr/bin/env python3")
 
 
-def test_wrapped_altscreen_fills_the_screen_plus_one_cell() -> None:
+def test_wrapped_altscreen_overfills_the_screen_by_three_rows_plus_one_cell() -> None:
     out = run_fixture("tui_wrapped_altscreen.py", cols=55, rows=11)
     assert ALT_ON in out
     after = out.split(ALT_ON, 1)[1]
-    assert after.count(b"x") == 55 * 11 + 1
+    assert after.count(b"x") == 55 * (11 + 3) + 1  # 3 filas de mas: robusto ante un xterm con una linea interna extra
 
 
 def test_wrapped_altscreen_refills_after_a_resize() -> None:
     out = run_fixture("tui_wrapped_altscreen.py", cols=55, rows=11, resize_to=(40, 8), seconds=1.6)
     assert b"\x1b[2J" in out
     after_clear = out.rsplit(b"\x1b[2J", 1)[1]
-    assert after_clear.count(b"x") == 40 * 8 + 1
+    assert after_clear.count(b"x") == 40 * (8 + 3) + 1
 
 
 def test_mouse_modes_fixture_requests_every_tracking_mode() -> None:
@@ -119,3 +119,45 @@ term.write(data, () => {{
     info = json.loads(result.stdout.strip().splitlines()[-1])
     assert info["type"] == "alternate"
     assert info["wrapped"] == "1" * info["length"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None or not (Path(__file__).resolve().parents[1] / "frontend" / "node_modules" / "@xterm" / "xterm").exists(),
+                    reason="sin node o sin xterm instalado")
+def test_after_the_page_resizes_the_terminal_every_row_is_still_wrapped(tmp_path: Path) -> None:
+    """Caso real que dejo escapar la primera version: el panel nace a 100x28, la ventana lo ajusta a 117x27 y la fixture
+    vuelve a pintar. Con «filas*columnas+1» la fila superior quedaba sin encadenar y el bucle nunca arrancaba."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("fx", FIXTURES / "tui_wrapped_altscreen.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(FIXTURES))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(FIXTURES))
+    first = "\x1b[?1049h\x1b[H" + module.fill_text(100, 28)
+    second = "\x1b[2J\x1b[H" + module.fill_text(117, 27)
+    frontend = Path(__file__).resolve().parents[1] / "frontend"
+    script = f"""
+const {{ JSDOM }} = require('jsdom');
+const dom = new JSDOM('<!doctype html><body></body>');
+globalThis.window = dom.window; globalThis.document = dom.window.document; globalThis.self = dom.window;
+Object.defineProperty(globalThis, 'navigator', {{ value: dom.window.navigator, configurable: true }});
+const {{ Terminal }} = require('@xterm/xterm');
+const term = new Terminal({{ cols: 100, rows: 28, allowProposedApi: true }});
+const w = (s) => new Promise((r) => term.write(s, r));
+(async () => {{
+  await w({json.dumps(first)});
+  term.resize(117, 27);
+  await w({json.dumps(second)});
+  const b = term.buffer.active;
+  console.log(JSON.stringify({{ type: b.type, length: b.length, wrapped: Array.from({{ length: b.length }}, (_, i) => (b.getLine(i).isWrapped ? 1 : 0)).join('') }}));
+  process.exit(0);
+}})();
+"""
+    result = subprocess.run(["node", "-e", script], cwd=frontend, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr[-500:]
+    info = json.loads(result.stdout.strip().splitlines()[-1])
+    assert info["type"] == "alternate"
+    assert info["wrapped"] == "1" * info["length"], info

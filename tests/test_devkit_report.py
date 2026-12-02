@@ -74,3 +74,25 @@ def test_the_number_of_listed_failures_is_capped() -> None:
     report = build_report(errors, [], [])
     assert len(report["frontend"]) <= 50
     assert report["frontend_total"] == 500
+
+
+def test_the_devkit_bridge_failure_line_counts_even_without_a_level_name() -> None:
+    line = "devkit: pty_poll_output fallo: TypeError: falta pane_id"
+    report = build_report([], [line], [])
+    assert report["verdict"] == "backend"
+    assert report["backend"][0]["text"] == line
+
+
+def test_system_noise_from_gstreamer_and_gtk_is_not_a_backend_failure() -> None:
+    noise = [
+        "** (gst-plugin-scanner:889980): CRITICAL **: 20:17:40.073: _dma_fmt_to_dma_drm_fmts: assertion failed",
+        "(MainThread:1): Gtk-WARNING **: no se pudo cargar el modulo",
+        "Gdk-CRITICAL **: gdk_window_get_state: assertion 'GDK_IS_WINDOW' failed",
+    ]
+    assert build_report([], noise, [])["verdict"] == "limpio"
+
+
+def test_a_real_error_next_to_system_noise_still_counts() -> None:
+    lines = ["** (gst-plugin-scanner:1): CRITICAL **: ruido", "[02/12/26 18:22:34] ERROR    algo real fallo"]
+    report = build_report([], lines, [])
+    assert [e["text"] for e in report["backend"]] == ["[02/12/26 18:22:34] ERROR    algo real fallo"]

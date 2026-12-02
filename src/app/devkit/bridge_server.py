@@ -159,6 +159,7 @@ class DevBridgeServer:
         try:
             result = target(*args, **kwargs)
         except Exception as exc:  # noqa: BLE001
+            logger.error("devkit: %s fallo: %s: %s", name, type(exc).__name__, exc)  # lo ve `report` en el registro
             self._audit.record("rpc", method="bridge.call", name=name, args=args, ok=False, error_code="INTERNAL",
                                error=str(exc))
             return self._error("INTERNAL", f"{type(exc).__name__}: {exc}")

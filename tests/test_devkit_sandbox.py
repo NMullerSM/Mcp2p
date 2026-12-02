@@ -168,3 +168,9 @@ def test_wait_for_inspector_needs_the_page_to_be_listed() -> None:
     finally:
         no_page.shutdown()
         with_page.shutdown()
+
+
+def test_the_sandbox_caps_the_window_memory_below_the_default_hard_limit(sandbox: Sandbox) -> None:
+    from src.app.webview_guard import DEFAULT_HARD_LIMIT_MB, hard_limit_from_env
+
+    assert hard_limit_from_env(sandbox.env) == 1536.0 < DEFAULT_HARD_LIMIT_MB

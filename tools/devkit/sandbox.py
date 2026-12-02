@@ -69,6 +69,8 @@ def create_sandbox(base: Path = Path("/tmp")) -> Sandbox:
         "XDG_DATA_HOME": str(home / ".local" / "share"),
         "XDG_CACHE_HOME": str(home / ".cache"),
         "PYTHONUNBUFFERED": "1",
+        # Red de seguridad: si una regresion vuelve a desbordar la ventana, el guardian la mata a 1,5 GB (no a los 4 GB habituales).
+        "MCP2P_WEBVIEW_HARD_LIMIT_MB": "1536",
     })
     return Sandbox(root=root, env=env, ports=ports)
 
