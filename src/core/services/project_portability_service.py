@@ -36,6 +36,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from src.runtime.devmode import mcp2p_home
+
 FORMAT_NAME = "mcp2p-portable-project"
 FORMAT_VERSION = 1
 MANIFEST_NAME = "manifest.json"
@@ -1018,7 +1020,7 @@ class ProjectPortabilityService:
         if not include_secrets:
             notes.append("El paquete trae secretos; se omitieron (use --include-secrets para importarlos).")
             return None
-        target = Path(identity_dir) if identity_dir else Path.home() / ".mcp2p"
+        target = Path(identity_dir) if identity_dir else mcp2p_home()
         for arc in secrets_in_pkg:
             dst = target / Path(arc).name
             if dst.exists() and not force:

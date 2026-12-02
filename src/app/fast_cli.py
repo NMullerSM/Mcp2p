@@ -158,7 +158,9 @@ def _portability_db_path(args: argparse.Namespace) -> str:
 
 
 def _default_identity_key_paths() -> List[str]:
-    base = os.path.join(os.path.expanduser("~"), ".mcp2p")
+    from src.runtime.devmode import mcp2p_home
+
+    base = str(mcp2p_home())
     return [os.path.join(base, "node_identity.key"), os.path.join(base, "node_identity.key.enc")]
 
 

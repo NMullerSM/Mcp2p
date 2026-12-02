@@ -43,6 +43,12 @@ def is_system_installed() -> bool:
 
 def get_user_data_dir() -> str:
     """Directorio con permisos de escritura garantizados para la base de datos y workspace/."""
+    from src.runtime.devmode import data_dir_override
+
+    override = data_dir_override()  # solo en modo pruebas (devkit); nunca en un binario empaquetado
+    if override:
+        os.makedirs(override, exist_ok=True)
+        return override
     if not getattr(sys, "frozen", False):
         # Modo desarrollo: comportamiento idéntico al actual (raíz del repo).
         return get_bundle_dir()
