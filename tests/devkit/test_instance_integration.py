@@ -10,7 +10,9 @@ import psutil
 import pytest
 
 from tests.devkit.conftest import has_display
+from tools.devkit.bridge_client import BridgeClient
 from tools.devkit.inspector import InspectorClient
+from tools.devkit.panes import PaneDriver
 from tools.devkit.instance import kill_sandbox_processes, start_instance
 from tools.devkit.sandbox import default_real_paths, fingerprint_real_state
 
@@ -69,5 +71,29 @@ def test_the_page_is_reachable_and_shows_the_dev_mode_banner() -> None:
         assert client.console_errors() == [] or all("canvas" not in (e.get("text") or "") for e in client.console_errors())
     finally:
         client.close()
+        instance.stop()
+        shutil.rmtree(instance.sandbox.root, ignore_errors=True)
+
+
+def test_a_fixture_pane_opens_in_the_window_and_its_output_is_readable() -> None:
+    import time
+
+    instance = start_instance()
+    ui = InspectorClient("127.0.0.1", instance.sandbox.ports["inspector"], timeout=15.0)
+    try:
+        ui.connect()
+        driver = PaneDriver(BridgeClient(instance.manifest), ui)
+        pane_id = driver.open_fixture("tui_spinner")
+        deadline = time.time() + 8
+        text = ""
+        while "paso" not in text and time.time() < deadline:
+            text = driver.read(pane_id)
+            time.sleep(0.3)
+        assert "trabajando" in text or "paso" in text
+        rendered = ui.evaluate(f"document.querySelector('[data-testid=\"terminal-pane-{pane_id}\"] .xterm-rows').innerText")
+        assert "paso" in rendered  # la salida llego hasta el xterm de la pagina
+        driver.send(pane_id, "x")
+    finally:
+        ui.close()
         instance.stop()
         shutil.rmtree(instance.sandbox.root, ignore_errors=True)
