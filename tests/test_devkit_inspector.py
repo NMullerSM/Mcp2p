@@ -126,6 +126,9 @@ class FakeInspector:
             return
         if expr == "1+1":
             result = {"result": {"result": {"type": "number", "value": 2, "description": "2"}, "wasThrown": False}}
+        elif expr == "after3":
+            self.after3_calls = getattr(self, "after3_calls", 0) + 1
+            result = {"result": {"result": {"type": "boolean", "value": self.after3_calls >= 3}, "wasThrown": False}}
         elif expr == "void 0":
             result = {"result": {"result": {"type": "undefined"}, "wasThrown": False}}
         elif expr == "throw":
@@ -218,3 +221,13 @@ def test_calls_after_close_raise_instead_of_hanging(fake: FakeInspector) -> None
     cli.close()
     with pytest.raises(InspectorError):
         cli.evaluate("1+1")
+
+
+def test_wait_for_polls_until_the_expression_is_truthy(client: InspectorClient) -> None:
+    assert client.wait_for("after3", timeout=3.0, interval=0.02) is True
+
+
+def test_wait_for_returns_false_when_it_never_becomes_truthy(client: InspectorClient) -> None:
+    started = time.time()
+    assert client.wait_for("void 0", timeout=0.3, interval=0.05) is False
+    assert time.time() - started < 1.5
