@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import sys
 
-from tools.devkit.mcp_server import create_devkit_server
+from tools.devkit.mcp_server import serve
 
 
 def main() -> int:
-    create_devkit_server().run(transport="stdio")
+    serve()
     return 0
 
 

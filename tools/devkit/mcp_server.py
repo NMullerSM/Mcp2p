@@ -70,11 +70,15 @@ class DevkitSession:
         if self.running():
             return {**self.public_info(), "already_running": True}
         self.instance = self._start_fn()
-        self.bridge = self._bridge_factory(self.instance.manifest)
-        self.ui = self._ui_factory(self.bridge)
-        self.ui.connect()
-        self.ui.wait_for("document.readyState === 'complete' && document.title.length > 0", timeout=30.0)
-        self.driver = self._driver_factory(self.bridge, self.ui)
+        try:
+            self.bridge = self._bridge_factory(self.instance.manifest)
+            self.ui = self._ui_factory(self.bridge)
+            self.ui.connect()
+            self.ui.wait_for("document.readyState === 'complete' && document.title.length > 0", timeout=30.0)
+            self.driver = self._driver_factory(self.bridge, self.ui)
+        except BaseException:
+            self.stop()  # nunca queda una instancia viva sin sesion que la gobierne
+            raise
         return self.public_info()
 
     def stop(self, cleanup: bool = False) -> Dict[str, Any]:
@@ -212,3 +216,21 @@ def create_devkit_server(session: Optional[DevkitSession] = None) -> MCPServer:
         return guarded(run)
 
     return server
+
+
+def serve(session: Optional[DevkitSession] = None, server: Optional[Any] = None) -> None:
+    """Sirve MCP por stdio y, pase lo que pase (fin del stdio, Ctrl-C, SIGTERM, error), PARA la instancia de pruebas."""
+    import signal
+
+    state = session or DevkitSession()
+    app = server or create_devkit_server(state)
+
+    def on_term(_signum: int, _frame: Any) -> None:
+        raise SystemExit(0)
+
+    previous = signal.signal(signal.SIGTERM, on_term)
+    try:
+        app.run(transport="stdio")
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        state.stop()

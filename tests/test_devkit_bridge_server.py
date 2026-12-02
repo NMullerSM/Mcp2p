@@ -211,3 +211,17 @@ def test_extra_method_params_are_audited_without_leaking_secrets(server: DevBrid
     call = [r for r in rows if r.get("name") == "pty_poll_output"][0]
     assert call["kwargs"]["since_seq"] == 3 and call["kwargs"]["token"] == "***"
     assert "s3cr3t" not in text
+
+
+def test_bridge_call_runs_inside_the_confirmation_scope_but_extra_methods_do_not(server: DevBridgeServer) -> None:
+    from src.runtime import devmode
+
+    seen: dict = {}
+    server._api.probe = lambda: seen.__setitem__("api", devmode.in_bridge_call()) or True  # type: ignore[attr-defined]
+    server.extra_methods["x.probe"] = lambda: seen.__setitem__("extra", devmode.in_bridge_call()) or True
+    rpc(server, "bridge.call", {"name": "get_probe"})  # no existe: la lista blanca exige un nombre de lectura
+    server._api.get_probe = server._api.probe  # type: ignore[attr-defined]
+    rpc(server, "bridge.call", {"name": "get_probe"})
+    rpc(server, "x.probe")
+    assert seen == {"api": True, "extra": False}
+    assert devmode.in_bridge_call() is False

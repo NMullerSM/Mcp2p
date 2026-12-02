@@ -20,7 +20,7 @@ from src.runtime import devmode
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in (devmode.DEV_MODE_ENV, devmode.SANDBOX_ENV, devmode.DATA_DIR_ENV):
+    for name in (devmode.DEV_MODE_ENV, devmode.SANDBOX_ENV, devmode.DATA_DIR_ENV, devmode.HOME_ENV, devmode.DB_ENV):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delattr(sys, "frozen", raising=False)
 
@@ -37,9 +37,12 @@ class _Api:
 
 
 def _enter_sandbox(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    devmode.mark_sandbox(root)
     monkeypatch.setenv(devmode.DEV_MODE_ENV, "1")
     monkeypatch.setenv(devmode.SANDBOX_ENV, str(root))
     monkeypatch.setenv(devmode.DATA_DIR_ENV, str(root / "data"))
+    monkeypatch.setenv(devmode.HOME_ENV, str(root / "mcp2p"))
+    monkeypatch.setenv(devmode.DB_ENV, str(root / "data" / "mcp2p_local.db"))
     (root / "data").mkdir(parents=True, exist_ok=True)
 
 
@@ -172,3 +175,25 @@ def test_a_hung_page_answers_timeout_over_the_bridge(monkeypatch: pytest.MonkeyP
         assert reply["error"]["code"] == "TIMEOUT"
     finally:
         stop_dev_services(services)
+
+
+def test_services_do_not_start_if_the_database_or_home_are_outside_the_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    _enter_sandbox(monkeypatch, tmp_path)
+    monkeypatch.setenv(devmode.DB_ENV, str(tmp_path.parent / "base_real.db"))
+    with caplog.at_level(logging.WARNING):
+        assert start_dev_services(_Api(tmp_path)) is None
+    assert any("fuera del sandbox" in r.getMessage() for r in caplog.records)
+    assert not (tmp_path / "dev_manifest.json").exists() and not (tmp_path / "dev_token").exists()
+    _enter_sandbox(monkeypatch, tmp_path)
+    monkeypatch.setenv(devmode.HOME_ENV, str(Path.home() / ".mcp2p"))
+    assert start_dev_services(_Api(tmp_path)) is None
+
+
+def test_services_do_not_start_in_an_unmarked_directory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _enter_sandbox(monkeypatch, tmp_path)
+    (tmp_path / devmode.SANDBOX_MARKER).unlink()
+    assert start_dev_services(_Api(tmp_path)) is None

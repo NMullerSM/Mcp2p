@@ -190,3 +190,32 @@ def test_the_sandbox_caps_the_window_memory_below_the_default_hard_limit(sandbox
     from src.app.webview_guard import DEFAULT_HARD_LIMIT_MB, hard_limit_from_env
 
     assert hard_limit_from_env(sandbox.env) == 1536.0 < DEFAULT_HARD_LIMIT_MB
+
+
+def test_create_sandbox_marks_the_directory_so_the_app_accepts_it(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.runtime import devmode
+
+    assert (sandbox.root / devmode.SANDBOX_MARKER).is_file()
+    for key in ("MCP2P_DEV_MODE", "MCP2P_SANDBOX_DIR", "MCP2P_HOME", "MCP2P_DATA_DIR", "MCP2P_DB_PATH", "MCP2P_DEV_AUTO_CONFIRM"):
+        monkeypatch.setenv(key, sandbox.env[key])
+    assert devmode.sandbox_dir() == sandbox.root
+    assert devmode.sandbox_isolated() is True
+    assert devmode.dev_auto_confirm_enabled() is False  # solo dentro de una llamada del puente
+    with devmode.bridge_call_scope():
+        assert devmode.dev_auto_confirm_enabled() is True
+
+
+def test_agent_sockets_and_cloud_credentials_are_not_inherited(monkeypatch: pytest.MonkeyPatch) -> None:
+    secrets_ = {"SSH_AUTH_SOCK": "/run/user/1000/ssh-agent.sock", "GPG_AGENT_INFO": "x", "GNUPGHOME": "/home/u/.gnupg",
+                "KRB5CCNAME": "FILE:/tmp/krb5cc", "GIT_ASKPASS": "/usr/bin/askpass", "GIT_SSH_COMMAND": "ssh -i k",
+                "AWS_ACCESS_KEY_ID": "AKIA", "GOOGLE_APPLICATION_CREDENTIALS": "/k.json", "AZURE_CLIENT_ID": "x"}
+    for name, value in secrets_.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+    sb = create_sandbox()
+    try:
+        assert [n for n in secrets_ if n in sb.env] == []
+        assert sb.env.get("WAYLAND_DISPLAY") == "wayland-1" and sb.env.get("XDG_RUNTIME_DIR") == "/run/user/1000"
+    finally:
+        shutil.rmtree(sb.root, ignore_errors=True)

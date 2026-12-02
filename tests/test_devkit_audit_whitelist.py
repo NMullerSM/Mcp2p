@@ -84,6 +84,8 @@ def test_default_audit_needs_dev_mode_and_a_sandbox(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv(devmode.DEV_MODE_ENV, "1")
     assert default_audit() is None  # sin sandbox
     monkeypatch.setenv(devmode.SANDBOX_ENV, str(tmp_path))
+    assert default_audit() is None  # sin marcador no es un sandbox
+    devmode.mark_sandbox(tmp_path)
     log = default_audit()
     assert log is not None
     log.record("e")

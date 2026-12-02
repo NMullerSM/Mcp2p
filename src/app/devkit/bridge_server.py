@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, Optional
 
 from src.app.devkit.audit import AuditLog
 from src.app.devkit.whitelist import is_bridge_method_allowed
+from src.runtime.devmode import bridge_call_scope
 
 logger = logging.getLogger("mcp2p.devkit.bridge")
 
@@ -158,7 +159,8 @@ class DevBridgeServer:
             self._audit.record("rpc", method="bridge.call", name=name, args=args, kwargs=kwargs, ok=False, error_code="NOT_FOUND")
             return self._error("NOT_FOUND", f"{name!r} no existe en el puente")
         try:
-            result = target(*args, **kwargs)
+            with bridge_call_scope():  # la auto-confirmacion de dialogos (decision B) solo vale dentro de esta llamada
+                result = target(*args, **kwargs)
         except Exception as exc:  # noqa: BLE001
             logger.error("devkit: %s fallo: %s: %s", name, type(exc).__name__, exc)  # lo ve `report` en el registro
             self._audit.record("rpc", method="bridge.call", name=name, args=args, kwargs=kwargs, ok=False,
