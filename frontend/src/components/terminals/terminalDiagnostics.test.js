@@ -97,4 +97,16 @@ describe('diagnóstico de terminales', () => {
     const crumbs = recentTrail().filter((e) => e.kind === 'term.mode' && e.pane === 'pane_5');
     expect(crumbs.map((e) => `${e.mode}:${e.on}`)).toEqual(['1049:1', '1004:1', '2004:1', '1003:1', '1003:0', '25:0']);
   });
+
+  it('con ?term_links=off no se registra el proveedor de enlaces (prueba A/B del cuelgue) y por defecto si', () => {
+    const sin = acquireTerminal('pane_6', { sessionId: 's1' });
+    expect(sin.term.linkProviders.length).toBe(1);
+    window.history.pushState({}, '', '/?term_links=off');
+    try {
+      const con = acquireTerminal('pane_7', { sessionId: 's1' });
+      expect(con.term.linkProviders.length).toBe(0);
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
 });
