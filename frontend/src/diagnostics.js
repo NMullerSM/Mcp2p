@@ -1,5 +1,5 @@
 import { collectTerminalDiagnostics } from './components/terminals/terminalRegistry';
-import { flushTrail, recentTrail, sendPreviousTrail } from './diagnosticsTrail';
+import { flushTrail, recentTrail, sendPreviousTrail, startBeacon } from './diagnosticsTrail';
 
 /**
  * Expone `window.__mcp2pDiag()` para el guardian de la ventana (backend): al desbordarse la memoria pide este resumen
@@ -20,6 +20,8 @@ export function installDiagnostics() {
       trail: recentTrail(60)
     };
   };
+
+  startBeacon(() => (typeof window !== 'undefined' && window.pywebview ? window.pywebview.api : null));
 
   const send = () => {
     if (window.pywebview && window.pywebview.api) sendPreviousTrail(window.pywebview.api);

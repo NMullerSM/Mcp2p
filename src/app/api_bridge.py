@@ -917,6 +917,9 @@ class ApiBridge:
     def guardian_capture_snapshot(self, page_diag: Any = None) -> Dict[str, Any]:
         return self.guardian_ui.guardian_capture_snapshot(page_diag)
 
+    def guardian_beacon(self, events: Any = None, heap_mb: Any = None) -> Dict[str, Any]:
+        return self.guardian_ui.guardian_beacon(events, heap_mb)
+
     def guardian_attach_page_trail(self, trail: Any = None) -> Dict[str, Any]:
         return self.guardian_ui.guardian_attach_page_trail(trail)
 

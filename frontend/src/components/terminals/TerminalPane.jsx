@@ -264,6 +264,7 @@ export function TerminalPane({
       if (!latest.current.pane.alive) return;
       if (!inputFilter.allow(data)) {
         if (entry.stats) entry.stats.droppedAutoInputs = inputFilter.dropped();
+        noteTrail('term.in.drop', { pane: paneId, bytes: String(data ?? '').length });
         return; // informe automatico de raton: ver terminalInputFilter.js
       }
       noteTerminalInput(entry, data);
@@ -280,6 +281,7 @@ export function TerminalPane({
       } catch {
         dims = null;
       }
+      noteTrail('term.sync', { pane: paneId, dc: dims?.cols ?? null, dr: dims?.rows ?? null, c: term.cols, r: term.rows });
       if (!dims || !(dims.cols > 0) || !(dims.rows > 0)) return; // oculto o sin medir aun
       try {
         entry.fit.fit();
@@ -295,6 +297,7 @@ export function TerminalPane({
     };
     let debounceTimer = null;
     const scheduleSync = () => {
+      noteTrail('term.ro', { pane: paneId });
       if (debounceTimer !== null) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         debounceTimer = null;
@@ -310,9 +313,23 @@ export function TerminalPane({
       window.addEventListener('resize', scheduleSync);
     }
 
+    // Rastro de la interaccion con el panel (la ventana se colgaba al usar OpenCode, que activa el seguimiento del
+    // raton): que paso justo antes llega al backend por la baliza aunque la pagina se bloquee despues.
+    const interactionEvents = ['pointerdown', 'focusin', 'focusout', 'wheel', 'mousemove'];
+    const noteInteraction = (ev) => {
+      noteTrail(`pane.${ev.type}`, {
+        pane: paneId,
+        cli: latest.current.pane.cliProfile,
+        mouse: term.modes?.mouseTrackingMode ?? null,
+        bytes: 1
+      });
+    };
+    interactionEvents.forEach((type) => container.addEventListener(type, noteInteraction, { capture: true, passive: true }));
+
     registerTerminalRef?.(paneId, { focus: () => term.focus() });
 
     return () => {
+      interactionEvents.forEach((type) => container.removeEventListener(type, noteInteraction, { capture: true }));
       dataSub?.dispose?.();
       term.attachCustomKeyEventHandler(() => true);
       if (entry.onOpenUrl) entry.onOpenUrl = null;

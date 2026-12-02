@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.runtime.breadcrumbs import BREADCRUMBS
+from src.runtime.page_beacons import PAGE_BEACONS
 from src.runtime.redaction import redact_text
 
 _MAX_STACK_THREADS = 80
@@ -186,6 +187,7 @@ def build_snapshot(
         "panes": panes,
         "rpc_by_pane": part("rpc_by_pane", rpc_by_key, []) if rpc_by_key else [],
         "breadcrumbs": BREADCRUMBS.recent(breadcrumb_limit),
+        "page_beacons": PAGE_BEACONS.recent(),
     }
     if errors:
         out["errors"] = errors
