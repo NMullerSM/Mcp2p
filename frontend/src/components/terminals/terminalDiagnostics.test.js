@@ -109,4 +109,13 @@ describe('diagnóstico de terminales', () => {
       window.history.pushState({}, '', '/');
     }
   });
+
+  it('cada consulta del proveedor de enlaces deja un rastro con el panel y lo que leyo', () => {
+    resetTrail();
+    const entry = acquireTerminal('pane_8', { sessionId: 's1' });
+    entry.term.lines = [{ isWrapped: false, translateToString: () => 'ver https://a.example/x' }];
+    entry.term.linkProviders[0].provideLinks(1, () => {});
+    const crumb = recentTrail().find((e) => e.kind === 'term.links' && e.pane === 'pane_8');
+    expect(crumb).toMatchObject({ line: 1, rows: 1, found: 1 });
+  });
 });

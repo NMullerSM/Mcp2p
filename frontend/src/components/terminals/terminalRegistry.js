@@ -154,7 +154,9 @@ export function acquireTerminal(paneId, { sessionId = '', cols = 100, rows = 28 
     // Diagnostico (guardian de la ventana): cuanto entra y sale y que se envio al PTY por ultima vez.
     stats: { inputEvents: 0, inputBytes: 0, outputBytes: 0, outputWrites: 0, lastInputs: [] }
   };
-  if (!linkDetectionDisabled()) term.registerLinkProvider(createUrlLinkProvider(term, (url) => entry.onOpenUrl?.(url)));
+  if (!linkDetectionDisabled()) term.registerLinkProvider(
+      createUrlLinkProvider(term, (url) => entry.onOpenUrl?.(url), (info) => noteTrail('term.links', { pane: paneId, ...info, bytes: 1 }))
+    );
   entries.set(paneId, entry);
   noteTrail('term.acquire', { pane: paneId, cols, rows });
   return entry;
