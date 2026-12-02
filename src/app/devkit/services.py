@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from src.app.devkit.audit import default_audit
 from src.app.devkit.bridge_server import DevBridgeServer
-from src.runtime.devmode import is_dev_mode, sandbox_dir
+from src.app.devkit.ui_bridge import UiBridge
+from src.runtime.devmode import is_dev_mode, sandbox_dir, sandbox_isolated
+
+logger = logging.getLogger("mcp2p.devkit.services")
 
 _LOG_FILE = "app.log"
 _TOKEN_FILE = "dev_token"
@@ -66,11 +70,22 @@ def _guardian_reports(diagnostics_dir: Path) -> List[Dict[str, Any]]:
     return out
 
 
-def start_dev_services(api: Any) -> Optional[DevServices]:
+def _default_window() -> Any:
+    import webview
+
+    return webview.windows[0] if webview.windows else None
+
+
+def start_dev_services(api: Any, window_getter: Optional[Callable[[], Any]] = None) -> Optional[DevServices]:
     """`None` salvo en modo pruebas con sandbox (nunca en un binario empaquetado)."""
     root = sandbox_dir()
     audit = default_audit()
     if not is_dev_mode() or root is None or audit is None:
+        return None
+    if not sandbox_isolated():
+        logger.warning(
+            "Puente de desarrollo NO iniciado: la base de datos, MCP2P_HOME o la carpeta de datos estan fuera del sandbox %s", root
+        )
         return None
     root.mkdir(parents=True, exist_ok=True)
     token = secrets.token_hex(32)
@@ -95,10 +110,14 @@ def start_dev_services(api: Any) -> Optional[DevServices]:
             return []
         return _guardian_reports(Path(guardian_ui.diagnostics_dir()))
 
+    ui = UiBridge(window_getter or _default_window)
     server.extra_methods.update({
         "state.snapshot": state_snapshot,
         "logs.tail": logs_tail,
         "guardian.reports": guardian_reports,
+        "ui.eval": lambda expression, timeout=5.0: ui.evaluate(expression, timeout=timeout),
+        "ui.dom": lambda selector: ui.dom(selector),
+        "ui.console_errors": lambda clear=False: ui.console_errors(clear=bool(clear)),
     })
     port = server.start()
     manifest = {

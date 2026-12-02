@@ -11,7 +11,7 @@ import pytest
 
 from tests.devkit.support import has_display
 from tools.devkit.bridge_client import BridgeClient
-from tools.devkit.inspector import InspectorClient
+from tools.devkit.ui_client import BridgeUiClient
 from tools.devkit.panes import PaneDriver
 from tools.devkit.instance import kill_sandbox_processes, start_instance
 from tools.devkit.sandbox import default_real_paths, fingerprint_real_state
@@ -57,7 +57,7 @@ def test_an_isolated_instance_starts_answers_and_stops_clean() -> None:
 
 def test_the_page_is_reachable_and_shows_the_dev_mode_banner() -> None:
     instance = start_instance()
-    client = InspectorClient("127.0.0.1", instance.sandbox.ports["inspector"], timeout=10.0)
+    client = BridgeUiClient(BridgeClient(instance.manifest), timeout=10.0)
     try:
         client.connect()
         assert client.wait_for("document.readyState === 'complete' && document.title.length > 0", timeout=30.0)
@@ -80,7 +80,7 @@ def test_a_fixture_pane_opens_in_the_window_and_its_output_is_readable() -> None
     import time
 
     instance = start_instance()
-    ui = InspectorClient("127.0.0.1", instance.sandbox.ports["inspector"], timeout=15.0)
+    ui = BridgeUiClient(BridgeClient(instance.manifest), timeout=15.0)
     try:
         ui.connect()
         driver = PaneDriver(BridgeClient(instance.manifest), ui)

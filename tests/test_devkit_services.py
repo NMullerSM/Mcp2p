@@ -14,12 +14,13 @@ from typing import Any, Dict
 import pytest
 
 from src.app.devkit.services import DevServices, start_dev_services, stop_dev_services
+from src.app.devkit.ui_bridge import UiTimeout
 from src.runtime import devmode
 
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in (devmode.DEV_MODE_ENV, devmode.SANDBOX_ENV, devmode.DATA_DIR_ENV):
+    for name in (devmode.DEV_MODE_ENV, devmode.SANDBOX_ENV, devmode.DATA_DIR_ENV, devmode.HOME_ENV, devmode.DB_ENV):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delattr(sys, "frozen", raising=False)
 
@@ -36,9 +37,12 @@ class _Api:
 
 
 def _enter_sandbox(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    devmode.mark_sandbox(root)
     monkeypatch.setenv(devmode.DEV_MODE_ENV, "1")
     monkeypatch.setenv(devmode.SANDBOX_ENV, str(root))
     monkeypatch.setenv(devmode.DATA_DIR_ENV, str(root / "data"))
+    monkeypatch.setenv(devmode.HOME_ENV, str(root / "mcp2p"))
+    monkeypatch.setenv(devmode.DB_ENV, str(root / "data" / "mcp2p_local.db"))
     (root / "data").mkdir(parents=True, exist_ok=True)
 
 
@@ -129,3 +133,67 @@ def test_stop_closes_the_port_and_tolerates_none(monkeypatch: pytest.MonkeyPatch
     with pytest.raises(OSError):
         conn.request("POST", "/rpc", body="{}")
         conn.getresponse()
+
+
+class _Window:
+    def __init__(self, reply: str = '{"ok": true, "v": "MCP²P"}', hang: bool = False) -> None:
+        self.reply, self.hang, self.scripts = reply, hang, []
+
+    def evaluate_js(self, script: str) -> Any:
+        self.scripts.append(script)
+        if self.hang:
+            import time
+
+            time.sleep(2.0)
+        return self.reply
+
+
+def test_ui_methods_are_served_through_the_authenticated_bridge(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _enter_sandbox(monkeypatch, tmp_path)
+    window = _Window()
+    services = start_dev_services(_Api(tmp_path), window_getter=lambda: window)
+    assert services is not None
+    try:
+        manifest = json.loads(services.manifest_path.read_text(encoding="utf-8"))
+        assert _rpc(manifest, "ui.eval", {"expression": "document.title"})["result"] == "MCP²P"
+        assert "document.title" in window.scripts[0]
+        window.reply = json.dumps({"ok": True, "v": [{"text": "boom"}]})
+        assert _rpc(manifest, "ui.console_errors", {"clear": True})["result"] == [{"text": "boom"}]
+        window.reply = json.dumps({"ok": True, "v": "<b>x</b>"})
+        assert _rpc(manifest, "ui.dom", {"selector": "b"})["result"] == "<b>x</b>"
+    finally:
+        stop_dev_services(services)
+
+
+def test_a_hung_page_answers_timeout_over_the_bridge(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _enter_sandbox(monkeypatch, tmp_path)
+    services = start_dev_services(_Api(tmp_path), window_getter=lambda: _Window(hang=True))
+    assert services is not None
+    try:
+        manifest = json.loads(services.manifest_path.read_text(encoding="utf-8"))
+        reply = _rpc(manifest, "ui.eval", {"expression": "1", "timeout": 0.3})
+        assert reply["error"]["code"] == "TIMEOUT"
+    finally:
+        stop_dev_services(services)
+
+
+def test_services_do_not_start_if_the_database_or_home_are_outside_the_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    _enter_sandbox(monkeypatch, tmp_path)
+    monkeypatch.setenv(devmode.DB_ENV, str(tmp_path.parent / "base_real.db"))
+    with caplog.at_level(logging.WARNING):
+        assert start_dev_services(_Api(tmp_path)) is None
+    assert any("fuera del sandbox" in r.getMessage() for r in caplog.records)
+    assert not (tmp_path / "dev_manifest.json").exists() and not (tmp_path / "dev_token").exists()
+    _enter_sandbox(monkeypatch, tmp_path)
+    monkeypatch.setenv(devmode.HOME_ENV, str(Path.home() / ".mcp2p"))
+    assert start_dev_services(_Api(tmp_path)) is None
+
+
+def test_services_do_not_start_in_an_unmarked_directory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _enter_sandbox(monkeypatch, tmp_path)
+    (tmp_path / devmode.SANDBOX_MARKER).unlink()
+    assert start_dev_services(_Api(tmp_path)) is None

@@ -14,7 +14,7 @@ import pytest
 
 from tests.devkit.support import has_display
 from tools.devkit.bridge_client import BridgeClient
-from tools.devkit.inspector import InspectorClient, InspectorTimeout
+from tools.devkit.ui_client import BridgeUiClient, UiTimeout
 from tools.devkit.instance import start_instance
 from tools.devkit.panes import PaneDriver
 
@@ -47,7 +47,7 @@ def _window_rss_mb(instance_pid: int) -> float:
 
 def test_hovering_a_fully_wrapped_alt_screen_does_not_freeze_the_window() -> None:
     instance = start_instance()
-    ui = InspectorClient("127.0.0.1", instance.sandbox.ports["inspector"], timeout=15.0)
+    ui = BridgeUiClient(BridgeClient(instance.manifest), timeout=15.0)
     try:
         ui.connect()
         assert ui.wait_for("document.readyState === 'complete' && document.title.length > 0", timeout=30.0)
@@ -64,7 +64,7 @@ def test_hovering_a_fully_wrapped_alt_screen_does_not_freeze_the_window() -> Non
                 assert ui.evaluate(_hover_batch(pane_id, batch * 20), timeout=4.0) == "ok"
                 time.sleep(0.1)
             assert ui.evaluate("1+1", timeout=3.0) == 2
-        except InspectorTimeout:
+        except UiTimeout:
             pytest.fail("La pagina dejo de responder al pasar el raton por la pantalla alterna (regresion del cuelgue)")
 
         assert _window_rss_mb(instance.process.pid) < MAX_WINDOW_MB

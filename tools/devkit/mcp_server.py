@@ -12,9 +12,9 @@ from typing import Any, Callable, Dict, List, Optional
 from mcp.server.mcpserver import MCPServer
 
 from tools.devkit.bridge_client import BridgeClient, BridgeError
-from tools.devkit.inspector import InspectorClient, InspectorError, InspectorTimeout
 from tools.devkit.panes import PaneDriver, PaneError
 from tools.devkit.report import build_report
+from tools.devkit.ui_client import BridgeUiClient, UiError, UiTimeout
 
 
 class DevkitError(Exception):
@@ -34,7 +34,7 @@ class DevkitSession:
         *,
         start_fn: Optional[Callable[[], Any]] = None,
         bridge_factory: Callable[[Dict[str, Any]], Any] = BridgeClient,
-        ui_factory: Callable[..., Any] = InspectorClient,
+        ui_factory: Callable[[Any], Any] = BridgeUiClient,
         driver_factory: Callable[[Any, Any], Any] = PaneDriver,
     ) -> None:
         if start_fn is None:
@@ -62,7 +62,6 @@ class DevkitSession:
             "pid": manifest.get("pid"),
             "sandbox": manifest.get("sandbox"),
             "bridge_port": manifest.get("bridge_port"),
-            "inspector_port": self.instance.sandbox.ports.get("inspector"),
             "log_file": manifest.get("log_file"),
             "audit_file": manifest.get("audit_file"),
         }
@@ -71,11 +70,15 @@ class DevkitSession:
         if self.running():
             return {**self.public_info(), "already_running": True}
         self.instance = self._start_fn()
-        self.bridge = self._bridge_factory(self.instance.manifest)
-        self.ui = self._ui_factory("127.0.0.1", self.instance.sandbox.ports["inspector"], timeout=15.0)
-        self.ui.connect()
-        self.ui.wait_for("document.readyState === 'complete' && document.title.length > 0", timeout=30.0)
-        self.driver = self._driver_factory(self.bridge, self.ui)
+        try:
+            self.bridge = self._bridge_factory(self.instance.manifest)
+            self.ui = self._ui_factory(self.bridge)
+            self.ui.connect()
+            self.ui.wait_for("document.readyState === 'complete' && document.title.length > 0", timeout=30.0)
+            self.driver = self._driver_factory(self.bridge, self.ui)
+        except BaseException:
+            self.stop()  # nunca queda una instancia viva sin sesion que la gobierne
+            raise
         return self.public_info()
 
     def stop(self, cleanup: bool = False) -> Dict[str, Any]:
@@ -103,9 +106,9 @@ def create_devkit_server(session: Optional[DevkitSession] = None) -> MCPServer:
             return json.dumps(_error(exc.code, exc.message), ensure_ascii=False)
         except BridgeError as exc:
             return json.dumps(_error(exc.code, exc.message), ensure_ascii=False)
-        except InspectorTimeout as exc:
+        except UiTimeout as exc:
             return json.dumps(_error("TIMEOUT", str(exc)), ensure_ascii=False)
-        except (InspectorError, PaneError) as exc:
+        except (UiError, PaneError) as exc:
             return json.dumps(_error("FAILED", str(exc)), ensure_ascii=False)
         except ValueError as exc:
             return json.dumps(_error("BAD_REQUEST", str(exc)), ensure_ascii=False)
@@ -213,3 +216,21 @@ def create_devkit_server(session: Optional[DevkitSession] = None) -> MCPServer:
         return guarded(run)
 
     return server
+
+
+def serve(session: Optional[DevkitSession] = None, server: Optional[Any] = None) -> None:
+    """Sirve MCP por stdio y, pase lo que pase (fin del stdio, Ctrl-C, SIGTERM, error), PARA la instancia de pruebas."""
+    import signal
+
+    state = session or DevkitSession()
+    app = server or create_devkit_server(state)
+
+    def on_term(_signum: int, _frame: Any) -> None:
+        raise SystemExit(0)
+
+    previous = signal.signal(signal.SIGTERM, on_term)
+    try:
+        app.run(transport="stdio")
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        state.stop()

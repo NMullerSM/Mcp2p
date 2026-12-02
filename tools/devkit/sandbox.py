@@ -12,7 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Mapping, Optional
 
-_SECRET_NAME = re.compile(r"(TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|APIKEY|CREDENTIAL|^GH_|^GITHUB_)", re.IGNORECASE)
+from src.runtime.devmode import mark_sandbox
+
+_SECRET_NAME = re.compile(
+    r"(TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|APIKEY|CREDENTIAL|^GH_|^GITHUB_"
+    r"|^SSH_|^GPG_|^GNUPG|^KRB5|^GIT_ASKPASS|^GIT_SSH|^AWS_|^AZURE_|^GOOGLE_APPLICATION)",  # agentes SSH/GPG y nubes: un panel no los usa
+    re.IGNORECASE,
+)
 _RESERVED_PORTS: set = set()
 _PORT_LOCK = threading.Lock()
 
@@ -46,8 +52,9 @@ def _private_dir(path: Path) -> Path:
 def create_sandbox(base: Path = Path("/tmp")) -> Sandbox:
     """`<base>/mcp2p-dev-<8 hex>` (ruta corta: el socket Unix del operador admite ~100 bytes) con home/, data/ y run/."""
     root = _private_dir(Path(base) / f"mcp2p-dev-{secrets.token_hex(4)}").resolve()
+    mark_sandbox(root)  # sin este marcador la app no lo acepta como sandbox (ver src/runtime/devmode.py)
     home, data, run = (_private_dir(root / name) for name in ("home", "data", "run"))
-    ports = {"mcp": free_port(), "lan": free_port(), "inspector": free_port()}
+    ports = {"mcp": free_port(), "lan": free_port()}
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("MCP2P_") and not _SECRET_NAME.search(k)}
     env.update({
@@ -63,7 +70,6 @@ def create_sandbox(base: Path = Path("/tmp")) -> Sandbox:
         "MCP2P_MCP_PORT": str(ports["mcp"]),
         "MCP2P_LAN_BIND_HOST": "127.0.0.1",
         "MCP2P_LAN_PORT": str(ports["lan"]),
-        "WEBKIT_INSPECTOR_HTTP_SERVER": f"127.0.0.1:{ports['inspector']}",
         "HOME": str(home),
         "XDG_CONFIG_HOME": str(home / ".config"),
         "XDG_DATA_HOME": str(home / ".local" / "share"),

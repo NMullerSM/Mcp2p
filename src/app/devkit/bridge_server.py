@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, Optional
 
 from src.app.devkit.audit import AuditLog
 from src.app.devkit.whitelist import is_bridge_method_allowed
+from src.runtime.devmode import bridge_call_scope
 
 logger = logging.getLogger("mcp2p.devkit.bridge")
 
@@ -140,9 +141,10 @@ class DevBridgeServer:
         try:
             result = extra(**params)
         except Exception as exc:  # noqa: BLE001
-            self._audit.record("rpc", method=method, ok=False, error_code="INTERNAL", error=str(exc))
-            return self._error("INTERNAL", f"{type(exc).__name__}: {exc}")
-        self._audit.record("rpc", method=method, ok=True)
+            code = str(getattr(exc, "code", "") or "INTERNAL")  # p. ej. TIMEOUT / UI_ERROR de la UI
+            self._audit.record("rpc", method=method, params=params, ok=False, error_code=code, error=str(exc))
+            return self._error(code, f"{type(exc).__name__}: {exc}" if code == "INTERNAL" else str(exc))
+        self._audit.record("rpc", method=method, params=params, ok=True)
         return {"result": result}
 
     def _bridge_call(self, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -150,18 +152,19 @@ class DevBridgeServer:
         args = params.get("args") if isinstance(params.get("args"), list) else []
         kwargs = params.get("kwargs") if isinstance(params.get("kwargs"), dict) else {}
         if not is_bridge_method_allowed(name):
-            self._audit.record("rpc", method="bridge.call", name=name, args=args, ok=False, error_code="FORBIDDEN")
+            self._audit.record("rpc", method="bridge.call", name=name, args=args, kwargs=kwargs, ok=False, error_code="FORBIDDEN")
             return self._error("FORBIDDEN", f"{name!r} no esta en la lista blanca del puente de desarrollo")
         target = getattr(self._api, name, None)
         if not callable(target):
-            self._audit.record("rpc", method="bridge.call", name=name, args=args, ok=False, error_code="NOT_FOUND")
+            self._audit.record("rpc", method="bridge.call", name=name, args=args, kwargs=kwargs, ok=False, error_code="NOT_FOUND")
             return self._error("NOT_FOUND", f"{name!r} no existe en el puente")
         try:
-            result = target(*args, **kwargs)
+            with bridge_call_scope():  # la auto-confirmacion de dialogos (decision B) solo vale dentro de esta llamada
+                result = target(*args, **kwargs)
         except Exception as exc:  # noqa: BLE001
             logger.error("devkit: %s fallo: %s: %s", name, type(exc).__name__, exc)  # lo ve `report` en el registro
-            self._audit.record("rpc", method="bridge.call", name=name, args=args, ok=False, error_code="INTERNAL",
-                               error=str(exc))
+            self._audit.record("rpc", method="bridge.call", name=name, args=args, kwargs=kwargs, ok=False,
+                               error_code="INTERNAL", error=str(exc))
             return self._error("INTERNAL", f"{type(exc).__name__}: {exc}")
-        self._audit.record("rpc", method="bridge.call", name=name, args=args, ok=True)
+        self._audit.record("rpc", method="bridge.call", name=name, args=args, kwargs=kwargs, ok=True)
         return {"result": result}

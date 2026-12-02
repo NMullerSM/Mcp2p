@@ -22,7 +22,7 @@ import pytest
 
 from tests.devkit.support import has_display
 from tools.devkit.bridge_client import BridgeClient, BridgeError
-from tools.devkit.inspector import InspectorClient
+from tools.devkit.ui_client import BridgeUiClient
 from tools.devkit.instance import DevInstance, start_instance
 from tools.devkit.report import build_report
 
@@ -32,7 +32,7 @@ pytestmark = [pytest.mark.devkit, pytest.mark.skipif(not has_display(), reason="
 @pytest.fixture(scope="module")
 def live() -> Iterator[Dict[str, Any]]:
     instance: DevInstance = start_instance()
-    ui = InspectorClient("127.0.0.1", instance.sandbox.ports["inspector"], timeout=15.0)
+    ui = BridgeUiClient(BridgeClient(instance.manifest), timeout=15.0)
     ui.connect()
     ui.wait_for("document.readyState === 'complete' && document.title.length > 0", timeout=30.0)
     yield {"instance": instance, "ui": ui, "bridge": BridgeClient(instance.manifest)}
@@ -84,7 +84,7 @@ def test_the_dangerous_bridge_methods_are_never_exposed(live: Dict[str, Any]) ->
 
 
 def test_report_classifies_a_forced_frontend_and_backend_failure(live: Dict[str, Any]) -> None:
-    ui: InspectorClient = live["ui"]
+    ui: BridgeUiClient = live["ui"]
     bridge: BridgeClient = live["bridge"]
     clean = build_report(ui.console_errors(clear=True), bridge.rpc("logs.tail", lines=300), [])
     ui.evaluate("setTimeout(function(){throw new Error('forzado-frontend')}, 10); 0")

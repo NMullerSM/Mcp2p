@@ -109,48 +109,72 @@ def _bridge_answers(manifest: Dict[str, Any]) -> bool:
         return False
 
 
-def wait_for_inspector(port: int, timeout: float = 30.0) -> bool:
-    """El inspector de WebKit solo escucha cuando la ventana ya abrio la pagina: esperar a que liste el WebPage."""
+_PAGE_READY_JS = "document.readyState === 'complete' && document.title.length > 0"
+
+
+def wait_for_page(manifest: Dict[str, Any], timeout: float = 30.0, interval: float = 0.3) -> bool:
+    """El puente arranca ANTES que la ventana: esperar a que la pagina exista y haya cargado (por `ui.eval`, autenticado)."""
+    from tools.devkit.bridge_client import BridgeClient, BridgeError
+
     deadline = time.time() + timeout
-    while time.time() < deadline:
+    try:
+        client = BridgeClient(manifest, timeout=10.0)
+    except (OSError, KeyError, ValueError):
+        return False
+    while True:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{int(port)}/", timeout=2) as response:
-                if "/socket/" in response.read().decode("utf-8", errors="replace"):
-                    return True
-        except OSError:
-            pass
-        time.sleep(0.2)
-    return False
+            if client.rpc("ui.eval", expression=_PAGE_READY_JS, timeout=3.0):
+                return True
+        except BridgeError:
+            pass  # sin ventana todavia, pagina cargando o el puente aun no responde
+        if time.time() >= deadline:
+            return False
+        time.sleep(interval)
 
 
 def start_instance(*, python: str = sys.executable, timeout: float = 90.0, sandbox: Optional[Sandbox] = None) -> DevInstance:
-    """Crea el sandbox, lanza `src/app/main.py` aislado y espera a que el puente de desarrollo responda."""
+    """Crea el sandbox, lanza `src/app/main.py` aislado y espera a que el puente y la pagina respondan.
+
+    Si algo falla (el proceso muere, se agota el tiempo, Ctrl-C...) se para todo el arbol de procesos y se borra el sandbox que
+    se creo aqui: nunca queda una ventana ni una carpeta huerfanas.
+    """
+    import shutil
+
     ensure_frontend_built()
+    owns_sandbox = sandbox is None
     sb = sandbox or create_sandbox()
-    log = open(sb.root / "app.log", "ab")
-    process = subprocess.Popen(
-        [python, str(REPO_ROOT / "src" / "app" / "main.py"), "--db-path", sb.env["MCP2P_DB_PATH"]],
-        cwd=REPO_ROOT, env=sb.env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
-    )
-    instance = DevInstance(sandbox=sb, process=process, manifest={})
-    manifest_path = sb.root / "dev_manifest.json"
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if not instance.alive():
-            tail = instance.log_path.read_text(encoding="utf-8", errors="replace")[-1500:]
+    process: Optional[subprocess.Popen] = None
+    instance: Optional[DevInstance] = None
+    try:
+        with open(sb.root / "app.log", "ab") as log:  # el hijo hereda su propio descriptor; este se cierra siempre
+            process = subprocess.Popen(
+                [python, str(REPO_ROOT / "src" / "app" / "main.py"), "--db-path", sb.env["MCP2P_DB_PATH"]],
+                cwd=REPO_ROOT, env=sb.env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+        instance = DevInstance(sandbox=sb, process=process, manifest={})
+        manifest_path = sb.root / "dev_manifest.json"
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if not instance.alive():
+                tail = instance.log_path.read_text(encoding="utf-8", errors="replace")[-1500:]
+                raise RuntimeError(f"La instancia termino al arrancar (codigo {process.returncode}):\n{tail}")
+            if manifest_path.exists():
+                try:
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except ValueError:
+                    manifest = {}
+                if manifest and _bridge_answers(manifest) and wait_for_page(manifest, timeout=max(1.0, deadline - time.time())):
+                    instance.manifest = manifest
+                    return instance
+            time.sleep(0.3)
+        tail = instance.log_path.read_text(encoding="utf-8", errors="replace")[-1500:]
+        raise TimeoutError(f"La instancia no estuvo lista en {timeout:.0f} s. Ultimo log:\n{tail}")
+    except BaseException:
+        if instance is not None:
             instance.stop()
-            raise RuntimeError(f"La instancia termino al arrancar (codigo {process.returncode}):\n{tail}")
-        if manifest_path.exists():
-            try:
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except ValueError:
-                manifest = {}
-            if manifest and _bridge_answers(manifest) and wait_for_inspector(
-                sb.ports["inspector"], timeout=max(1.0, deadline - time.time())
-            ):
-                instance.manifest = manifest
-                return instance
-        time.sleep(0.3)
-    instance.stop()
-    raise TimeoutError(f"La instancia no estuvo lista en {timeout:.0f} s. Ultimo log:\n"
-                       + instance.log_path.read_text(encoding="utf-8", errors="replace")[-1500:])
+        elif process is not None and process.poll() is None:
+            process.kill()
+        kill_sandbox_processes(sb.root)
+        if owns_sandbox:
+            shutil.rmtree(sb.root, ignore_errors=True)
+        raise

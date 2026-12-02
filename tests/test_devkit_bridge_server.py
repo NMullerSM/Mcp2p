@@ -181,3 +181,47 @@ def test_a_forbidden_call_is_not_logged_as_an_error(server: DevBridgeServer, cap
     with caplog.at_level(logging.DEBUG, logger="mcp2p.devkit.bridge"):
         rpc(server, "bridge.call", {"name": "save_github_pat", "args": ["x"]})
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_an_extra_method_error_with_a_code_keeps_that_code(server: DevBridgeServer) -> None:
+    class Hung(Exception):
+        code = "TIMEOUT"
+
+    def boom() -> None:
+        raise Hung("la pagina no responde")
+
+    server.extra_methods["ui.eval"] = boom
+    _, body = rpc(server, "ui.eval")
+    assert body["error"]["code"] == "TIMEOUT" and "no responde" in body["error"]["message"]
+
+
+def test_an_extra_method_error_without_a_code_is_internal(server: DevBridgeServer) -> None:
+    server.extra_methods["x.y"] = lambda: (_ for _ in ()).throw(RuntimeError("sin codigo"))
+    _, body = rpc(server, "x.y")
+    assert body["error"]["code"] == "INTERNAL"
+
+
+def test_extra_method_params_are_audited_without_leaking_secrets(server: DevBridgeServer, tmp_path: Path) -> None:
+    server.extra_methods["ui.eval"] = lambda expression="", timeout=5.0: 1
+    rpc(server, "ui.eval", {"expression": "document.title", "timeout": 2})
+    rpc(server, "bridge.call", {"name": "pty_poll_output", "args": ["pane_1"], "kwargs": {"since_seq": 3, "token": "s3cr3t"}})
+    text = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+    rows = [json.loads(line) for line in text.splitlines()]
+    assert any(r.get("method") == "ui.eval" and r.get("params", {}).get("expression") == "document.title" for r in rows)
+    call = [r for r in rows if r.get("name") == "pty_poll_output"][0]
+    assert call["kwargs"]["since_seq"] == 3 and call["kwargs"]["token"] == "***"
+    assert "s3cr3t" not in text
+
+
+def test_bridge_call_runs_inside_the_confirmation_scope_but_extra_methods_do_not(server: DevBridgeServer) -> None:
+    from src.runtime import devmode
+
+    seen: dict = {}
+    server._api.probe = lambda: seen.__setitem__("api", devmode.in_bridge_call()) or True  # type: ignore[attr-defined]
+    server.extra_methods["x.probe"] = lambda: seen.__setitem__("extra", devmode.in_bridge_call()) or True
+    rpc(server, "bridge.call", {"name": "get_probe"})  # no existe: la lista blanca exige un nombre de lectura
+    server._api.get_probe = server._api.probe  # type: ignore[attr-defined]
+    rpc(server, "bridge.call", {"name": "get_probe"})
+    rpc(server, "x.probe")
+    assert seen == {"api": True, "extra": False}
+    assert devmode.in_bridge_call() is False
