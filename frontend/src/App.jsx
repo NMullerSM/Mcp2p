@@ -12,6 +12,7 @@ import {
   DeleteProjectModal
 } from './components/Modals';
 import { JoinRequestPending } from './components/JoinRequestPending';
+import { DevModeBanner } from './components/DevModeBanner';
 import { APP_VERSION } from './version';
 import { UpdateNotificationPill } from './components/UpdateNotificationPill';
 import { UpdateModal } from './components/UpdateModal';
@@ -409,6 +410,7 @@ export default function App() {
       color: 'var(--text-primary)',
       overflow: 'hidden'
     }}>
+      <DevModeBanner />
       {/* Parma-Style Distributed Header */}
       <AppHeader
         theme={theme}
