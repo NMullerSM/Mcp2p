@@ -8,7 +8,11 @@ from typing import Any, Dict, Iterable, List, Optional
 _MAX_TEXT = 500
 _MAX_LISTED = 50
 # Nivel ERROR/CRITICAL como palabra suelta (formato `rich`, `logging` o `ERROR:modulo:`), o el inicio de un Traceback.
-_BACKEND_FAILURE = re.compile(r"(^|\s|\])(ERROR|CRITICAL)(\s|:|$)|^Traceback \(most recent call last\)")
+_BACKEND_FAILURE = re.compile(
+    r"(^|\s|\])(ERROR|CRITICAL)(\s|:|$)|^Traceback \(most recent call last\)|^devkit: \S+ fallo: "
+)
+# Ruido del sistema (GStreamer, GTK, GDK) que llega por stderr y NO es un fallo de MCP2P: `** (proceso:pid): CRITICAL **: ...`.
+_SYSTEM_NOISE = re.compile(r"^\*\* \(|^\([^)]*\): (Gtk|Gdk|GLib|GStreamer)|^(Gtk|Gdk|GLib)-(WARNING|CRITICAL|ERROR)|gst-plugin-scanner")
 
 
 def _clip(text: Any) -> str:
@@ -41,7 +45,7 @@ def build_report(
             detail.setdefault(text, {k: error[k] for k in ("source", "url", "line") if error.get(k) is not None})
     frontend = _grouped(texts, detail)
 
-    backend_texts = [_clip(line) for line in (log_lines or []) if isinstance(line, str) and _BACKEND_FAILURE.search(line)]
+    backend_texts = [_clip(line) for line in (log_lines or []) if isinstance(line, str) and _BACKEND_FAILURE.search(line) and not _SYSTEM_NOISE.search(line)]
     backend = _grouped(backend_texts)
 
     guardian = [r for r in (guardian_reports or []) if isinstance(r, dict)]

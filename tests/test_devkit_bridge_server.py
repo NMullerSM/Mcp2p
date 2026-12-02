@@ -164,3 +164,20 @@ def test_stop_closes_the_port(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         conn.request("POST", "/rpc", body="{}")
         conn.getresponse()
+
+
+def test_a_method_that_raises_is_logged_as_an_error_for_the_report(server: DevBridgeServer, caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    with caplog.at_level(logging.ERROR, logger="mcp2p.devkit.bridge"):
+        rpc(server, "bridge.call", {"name": "get_boom"})
+    assert any(r.levelno == logging.ERROR and "get_boom" in r.getMessage() and "fallo interno" in r.getMessage()
+               for r in caplog.records)
+
+
+def test_a_forbidden_call_is_not_logged_as_an_error(server: DevBridgeServer, caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    with caplog.at_level(logging.DEBUG, logger="mcp2p.devkit.bridge"):
+        rpc(server, "bridge.call", {"name": "save_github_pat", "args": ["x"]})
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]

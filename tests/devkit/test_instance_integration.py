@@ -9,7 +9,7 @@ from pathlib import Path
 import psutil
 import pytest
 
-from tests.devkit.conftest import has_display
+from tests.devkit.support import has_display
 from tools.devkit.bridge_client import BridgeClient
 from tools.devkit.inspector import InspectorClient
 from tools.devkit.panes import PaneDriver
