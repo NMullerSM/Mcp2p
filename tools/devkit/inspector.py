@@ -14,6 +14,7 @@ import re
 import socket
 import struct
 import threading
+import time
 import urllib.request
 from typing import Any, Dict, List, Optional
 
@@ -221,6 +222,21 @@ class InspectorClient:
         if result.get("wasThrown"):
             raise InspectorError(str(remote.get("description") or remote.get("value") or "error de la pagina"))
         return remote.get("value")
+
+    def wait_for(self, expression: str, timeout: float = 10.0, interval: float = 0.2) -> bool:
+        """Evalua `expression` hasta que sea verdadera (la pagina puede estar aun cargando). Falso si no llega a serlo."""
+        deadline = time.time() + timeout
+        while True:
+            try:
+                if self.evaluate(expression):
+                    return True
+            except InspectorTimeout:
+                pass
+            except InspectorError:
+                pass  # p. ej. la pagina aun no define lo que se consulta
+            if time.time() >= deadline:
+                return False
+            time.sleep(interval)
 
     def dom(self, selector: str) -> str:
         expression = f"(function(){{var e=document.querySelector({json.dumps(selector)});return e?e.outerHTML:''}})()"

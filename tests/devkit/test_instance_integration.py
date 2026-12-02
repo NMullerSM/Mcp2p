@@ -60,6 +60,7 @@ def test_the_page_is_reachable_and_shows_the_dev_mode_banner() -> None:
     client = InspectorClient("127.0.0.1", instance.sandbox.ports["inspector"], timeout=10.0)
     try:
         client.connect()
+        assert client.wait_for("document.readyState === 'complete' && document.title.length > 0", timeout=30.0)
         assert client.evaluate("document.title") == "MCP²P"
         assert "dev_mode=1" in client.evaluate("window.location.search")
         deadline = __import__("time").time() + 15
