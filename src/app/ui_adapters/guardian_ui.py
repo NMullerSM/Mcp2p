@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from src.app.ui_adapters import _BaseUIAdapter
+from src.runtime.page_beacons import PAGE_BEACONS
 
 logger = logging.getLogger("mcp2p.app.ui_adapters.guardian")
 
@@ -88,6 +89,14 @@ class GuardianUIAdapter(_BaseUIAdapter):
             return {"success": True, "code": "OK", "path": str(path), "rss_mb": report["rss_mb"]}
         except Exception as exc:
             logger.warning("guardian_capture_snapshot falló: %s", exc)
+            return _fail("INTERNAL_ERROR", str(exc))
+
+    def guardian_beacon(self, events: Any = None, heap_mb: Any = None) -> Dict[str, Any]:
+        """Baliza de la página: lo que hizo hace un instante, para verlo en el informe aunque la página se cuelgue."""
+        try:
+            return {"success": True, "code": "OK", "stored": PAGE_BEACONS.add(events, heap_mb)}
+        except Exception as exc:
+            logger.warning("guardian_beacon falló: %s", exc)
             return _fail("INTERNAL_ERROR", str(exc))
 
     def guardian_attach_page_trail(self, trail: Any = None) -> Dict[str, Any]:

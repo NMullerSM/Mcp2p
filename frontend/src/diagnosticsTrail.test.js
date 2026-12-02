@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { noteTrail, recentTrail, resetTrail, flushTrail, takeStoredTrail, sendPreviousTrail } from './diagnosticsTrail';
+import { noteTrail, recentTrail, resetTrail, flushTrail, takeStoredTrail, sendPreviousTrail, startBeacon, stopBeacon } from './diagnosticsTrail';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -9,6 +9,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopBeacon();
   vi.useRealTimers();
 });
 
@@ -78,5 +79,54 @@ describe('rastro de la página', () => {
     expect(api.guardian_attach_page_trail).toHaveBeenCalledTimes(1);
     expect(await sendPreviousTrail(api)).toBe(false);
     expect(await sendPreviousTrail(null)).toBe(false);
+  });
+});
+
+describe('baliza de la página', () => {
+  it('manda al backend los eventos nuevos en lotes y no vuelve a llamar si no hay nada nuevo', () => {
+    const api = { guardian_beacon: vi.fn().mockResolvedValue({ success: true }) };
+    startBeacon(() => api);
+    noteTrail('pane.pointerdown', { pane: 'pane_3', mouse: 'any' });
+    noteTrail('term.resize', { pane: 'pane_3', cols: 55 });
+    expect(api.guardian_beacon).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(250);
+    expect(api.guardian_beacon).toHaveBeenCalledTimes(1);
+    const [events] = api.guardian_beacon.mock.calls[0];
+    expect(events.map((e) => e.kind)).toEqual(['pane.pointerdown', 'term.resize']);
+    vi.advanceTimersByTime(1000);
+    expect(api.guardian_beacon).toHaveBeenCalledTimes(1);
+    noteTrail('pane.wheel', { pane: 'pane_3' });
+    vi.advanceTimersByTime(250);
+    expect(api.guardian_beacon).toHaveBeenCalledTimes(2);
+  });
+
+  it('un evento fundido con otro se manda una sola vez por lote con sus bytes acumulados', () => {
+    const api = { guardian_beacon: vi.fn().mockResolvedValue({ success: true }) };
+    startBeacon(() => api);
+    noteTrail('term.out', { pane: 'pane_3', bytes: 10 });
+    noteTrail('term.out', { pane: 'pane_3', bytes: 5 });
+    vi.advanceTimersByTime(250);
+    const [events] = api.guardian_beacon.mock.calls[0];
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: 'term.out', n: 2, bytes: 15 });
+  });
+
+  it('sin puente, con un puente que falla o sin iniciar, anotar nunca lanza', async () => {
+    noteTrail('antes', { pane: 'p' });
+    startBeacon(() => undefined);
+    noteTrail('sin.puente', { pane: 'p' });
+    vi.advanceTimersByTime(300);
+    stopBeacon();
+    const api = { guardian_beacon: vi.fn(() => { throw new Error('puente caido'); }) };
+    startBeacon(() => api);
+    noteTrail('puente.falla', { pane: 'p' });
+    expect(() => vi.advanceTimersByTime(300)).not.toThrow();
+    const rejecting = { guardian_beacon: vi.fn().mockRejectedValue(new Error('x')) };
+    stopBeacon();
+    startBeacon(() => rejecting);
+    noteTrail('rechaza', { pane: 'p' });
+    vi.advanceTimersByTime(300);
+    await Promise.resolve();
+    expect(rejecting.guardian_beacon).toHaveBeenCalledTimes(1);
   });
 });

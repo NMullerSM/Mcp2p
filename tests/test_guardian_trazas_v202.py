@@ -636,3 +636,53 @@ def test_a_poll_with_a_huge_csi_count_leaves_a_crumb(tmp_path: Path) -> None:
     marks = [c for c in bc.BREADCRUMBS.recent() if c["kind"] == "pty.csi.big"]
     assert marks and marks[0]["pane"] == "pane_1" and marks[0]["n"] == 1500000000 and marks[0]["final"] == "b"
     assert marks[0]["cli"] == "opencode"
+
+
+# -- baliza de la página: lo que hacía la ventana justo antes de colgarse llega al backend en el momento ------------------
+
+
+def test_page_beacon_ring_keeps_the_latest_events_and_cleans_untrusted_fields() -> None:
+    from src.runtime.page_beacons import MAX_EVENTS, PageBeaconRing
+
+    ring = PageBeaconRing(clock=lambda: 1000.0)
+    ring.add([{"t": 5, "kind": "pane.pointerdown", "pane": "pane_3", "mouse": "any", "x": "a" * 900}], heap_mb=212.4)
+    ring.add("no es una lista")
+    ring.add([None, 7, {"kind": ""}])  # basura: se ignora sin lanzar
+    (event,) = ring.recent()
+    assert event["kind"] == "pane.pointerdown" and event["pane"] == "pane_3" and event["mouse"] == "any"
+    assert event["t"] == 1000.0 and event["page_t"] == 5 and event["heap_mb"] == 212.4
+    assert len(event["x"]) <= 160
+    total = MAX_EVENTS + 50
+    for start in range(0, total, 50):  # cada lote se limita; el anillo se limita aparte
+        ring.add([{"kind": f"k{i}"} for i in range(start, start + 50)])
+    assert len(ring.recent()) == MAX_EVENTS and ring.recent()[-1]["kind"] == f"k{total - 1}"
+    assert ring.add([{"kind": f"b{i}"} for i in range(500)]) == 100
+
+
+def test_snapshot_includes_the_page_beacons() -> None:
+    from src.app.guard_snapshot import build_snapshot
+    from src.runtime.page_beacons import PAGE_BEACONS
+
+    PAGE_BEACONS.clear()
+    PAGE_BEACONS.add([{"kind": "pane.wheel", "pane": "pane_3"}])
+    snap = build_snapshot(web_pid=None, panes_provider=None, rpc_by_key=None, baseline=None)
+    assert [b["kind"] for b in snap["page_beacons"]] == ["pane.wheel"]
+
+
+def test_guardian_beacon_is_exposed_and_stores_what_the_page_sends() -> None:
+    from conftest import make_test_db
+    from src.app.api_bridge import ApiBridge
+    from src.runtime.page_beacons import PAGE_BEACONS
+
+    PAGE_BEACONS.clear()
+    bridge = ApiBridge(db_manager=make_test_db())
+    try:
+        names = {f.__name__ for f in bridge.public_js_functions()}
+        assert "guardian_beacon" in names
+        res = bridge.guardian_beacon([{"t": 1, "kind": "term.resize", "pane": "pane_3"}], 150.5)
+        assert res["success"] is True and res["stored"] == 1
+        assert bridge.guardian_beacon("nada", None)["stored"] == 0
+    finally:
+        bridge._close_terminal_matrix()
+        bridge.core_kernel.close()
+    assert PAGE_BEACONS.recent()[-1]["kind"] == "term.resize"
