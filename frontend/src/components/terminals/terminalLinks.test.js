@@ -74,3 +74,26 @@ describe('proveedor de enlaces de xterm', () => {
     expect(provide(term, 2).links).toBeUndefined();
   });
 });
+
+describe('estadistica de cada consulta del proveedor (traza del cuelgue)', () => {
+  it('informa de la linea pedida, las filas recorridas, los caracteres leidos y los enlaces hallados', () => {
+    const term = fakeTerm([
+      { text: 'ver https://a.example/larg' },
+      { text: 'o/x y mas', wrapped: true },
+      { text: 'otra linea' }
+    ]);
+    const stats = [];
+    const provider = createUrlLinkProvider(term, () => {}, (info) => stats.push(info));
+    provider.provideLinks(2, () => {});
+    expect(stats).toHaveLength(1);
+    expect(stats[0]).toMatchObject({ line: 2, rows: 2, found: 1 });
+    expect(stats[0].chars).toBeGreaterThan(20);
+    expect(typeof stats[0].ms).toBe('number');
+  });
+
+  it('sin tercer argumento funciona igual', () => {
+    const { links } = provide(fakeTerm([{ text: 'https://a.example' }]), 1);
+    expect(links).toHaveLength(1);
+  });
+});
+
