@@ -11,8 +11,8 @@ import anyio
 import pytest
 
 from tools.devkit.bridge_client import BridgeError
-from tools.devkit.inspector import InspectorTimeout
 from tools.devkit.mcp_server import DevkitSession, create_devkit_server
+from tools.devkit.ui_client import UiTimeout
 
 EXPECTED_TOOLS = {"start", "stop", "status", "call", "ui_eval", "ui_dom", "panes_open", "panes_send", "panes_read", "logs", "report"}
 SECRET = "valor-secreto-del-token"
@@ -24,7 +24,7 @@ class FakeInstance:
         token_file.write_text(SECRET + "\n", encoding="utf-8")
         self.manifest = {"pid": 4242, "bridge_port": 5555, "token_file": str(token_file), "sandbox": str(tmp_path),
                          "audit_file": str(tmp_path / "audit.jsonl"), "log_file": str(tmp_path / "app.log")}
-        self.sandbox = SimpleNamespace(root=tmp_path, ports={"inspector": 6666, "mcp": 1, "lan": 2})
+        self.sandbox = SimpleNamespace(root=tmp_path, ports={"mcp": 1, "lan": 2})
         self.stopped = False
 
     def alive(self) -> bool:
@@ -54,7 +54,7 @@ class FakeBridge:
 
 
 class FakeUi:
-    def __init__(self, host: str, port: int, timeout: float = 5.0) -> None:
+    def __init__(self, bridge: Any, timeout: float = 5.0) -> None:
         self.closed = False
         self.hang = False
 
@@ -65,7 +65,7 @@ class FakeUi:
 
     def evaluate(self, expression: str, timeout: Any = None) -> Any:
         if self.hang:
-            raise InspectorTimeout("la pagina no responde")
+            raise UiTimeout("la pagina no responde")
         return {"valor": expression}
 
     def dom(self, selector: str) -> str:
@@ -130,7 +130,7 @@ def test_every_tool_before_start_says_there_is_no_instance(session: DevkitSessio
 def test_start_returns_the_manifest_without_any_token_and_is_idempotent(session: DevkitSession, tmp_path: Path) -> None:
     server = create_devkit_server(session)
     first = run_tool(server, "start")
-    assert first["running"] is True and first["sandbox"] == str(tmp_path) and first["inspector_port"] == 6666
+    assert first["running"] is True and first["sandbox"] == str(tmp_path)
     assert SECRET not in json.dumps(first)
     second = run_tool(server, "start")
     assert second["running"] is True and second.get("already_running") is True

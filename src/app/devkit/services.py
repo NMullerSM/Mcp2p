@@ -7,10 +7,11 @@ import os
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from src.app.devkit.audit import default_audit
 from src.app.devkit.bridge_server import DevBridgeServer
+from src.app.devkit.ui_bridge import UiBridge
 from src.runtime.devmode import is_dev_mode, sandbox_dir
 
 _LOG_FILE = "app.log"
@@ -66,7 +67,13 @@ def _guardian_reports(diagnostics_dir: Path) -> List[Dict[str, Any]]:
     return out
 
 
-def start_dev_services(api: Any) -> Optional[DevServices]:
+def _default_window() -> Any:
+    import webview
+
+    return webview.windows[0] if webview.windows else None
+
+
+def start_dev_services(api: Any, window_getter: Optional[Callable[[], Any]] = None) -> Optional[DevServices]:
     """`None` salvo en modo pruebas con sandbox (nunca en un binario empaquetado)."""
     root = sandbox_dir()
     audit = default_audit()
@@ -95,10 +102,14 @@ def start_dev_services(api: Any) -> Optional[DevServices]:
             return []
         return _guardian_reports(Path(guardian_ui.diagnostics_dir()))
 
+    ui = UiBridge(window_getter or _default_window)
     server.extra_methods.update({
         "state.snapshot": state_snapshot,
         "logs.tail": logs_tail,
         "guardian.reports": guardian_reports,
+        "ui.eval": lambda expression, timeout=5.0: ui.evaluate(expression, timeout=timeout),
+        "ui.dom": lambda selector: ui.dom(selector),
+        "ui.console_errors": lambda clear=False: ui.console_errors(clear=bool(clear)),
     })
     port = server.start()
     manifest = {

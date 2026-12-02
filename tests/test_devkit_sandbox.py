@@ -14,7 +14,7 @@ from typing import Any, Dict
 
 import pytest
 
-from tools.devkit.instance import kill_sandbox_processes, wait_for_inspector
+from tools.devkit.instance import kill_sandbox_processes, wait_for_page
 from tools.devkit.sandbox import Sandbox, create_sandbox, fingerprint_real_state, free_port
 
 MAX_SUN_PATH = 100  # mismo limite que src/mcp/operator_endpoint.py
@@ -48,12 +48,16 @@ def test_every_path_in_the_environment_points_inside_the_sandbox(sandbox: Sandbo
 
 def test_ports_are_distinct_unprivileged_and_match_the_environment(sandbox: Sandbox) -> None:
     ports = sandbox.ports
-    assert set(ports) == {"mcp", "lan", "inspector"}
-    assert len(set(ports.values())) == 3 and all(p >= 1024 for p in ports.values())
+    assert set(ports) == {"mcp", "lan"}
+    assert len(set(ports.values())) == 2 and all(p >= 1024 for p in ports.values())
     assert sandbox.env["MCP2P_MCP_PORT"] == str(ports["mcp"])
     assert sandbox.env["MCP2P_LAN_PORT"] == str(ports["lan"])
-    assert sandbox.env["WEBKIT_INSPECTOR_HTTP_SERVER"] == f"127.0.0.1:{ports['inspector']}"
     assert sandbox.env["MCP2P_LAN_BIND_HOST"] == "127.0.0.1"
+
+
+def test_the_sandbox_never_opens_the_unauthenticated_webkit_inspector(sandbox: Sandbox) -> None:
+    """El inspector acepta WebSockets de cualquier Origin y se salta token, lista blanca y auditoria: no se activa nunca."""
+    assert not [k for k in sandbox.env if "INSPECTOR" in k.upper()]
 
 
 def test_the_operator_socket_fits_the_unix_path_limit(sandbox: Sandbox) -> None:
@@ -66,7 +70,7 @@ def test_two_sandboxes_never_share_root_ports_or_socket() -> None:
         assert len({b.root for b in boxes}) == 4
         assert len({b.env["MCP2P_OPERATOR_SOCKET"] for b in boxes}) == 4
         all_ports = [p for b in boxes for p in b.ports.values()]
-        assert len(all_ports) == len(set(all_ports)) == 12
+        assert len(all_ports) == len(set(all_ports)) == 8
     finally:
         for b in boxes:
             shutil.rmtree(b.root, ignore_errors=True)
@@ -136,38 +140,50 @@ def test_kill_sandbox_processes_kills_only_those_of_that_sandbox(tmp_path: Path)
             proc.wait()
 
 
-def _http_server(body: bytes):
-    import http.server
-    import threading
+def _manifest_with_ui(tmp_path: Path, answers: list):
+    """Puente real con un metodo `ui.eval` que va devolviendo `answers` (la ultima se repite)."""
+    from src.app.devkit.audit import AuditLog
+    from src.app.devkit.bridge_server import DevBridgeServer
 
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+    server = DevBridgeServer(object(), "t" * 64, AuditLog(tmp_path / "a.jsonl"))
+    calls = {"n": 0}
 
-        def log_message(self, *_a: Any) -> None:
-            return
+    def ui_eval(expression: str, timeout: float = 5.0) -> Any:
+        value = answers[min(calls["n"], len(answers) - 1)]
+        calls["n"] += 1
+        if isinstance(value, Exception):
+            raise value
+        return value
 
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    return httpd
-
-
-def test_wait_for_inspector_is_false_on_a_closed_port() -> None:
-    assert wait_for_inspector(free_port(), timeout=0.6) is False
+    server.extra_methods["ui.eval"] = ui_eval
+    port = server.start()
+    token_file = tmp_path / "dev_token"
+    token_file.write_text("t" * 64 + "\n", encoding="utf-8")
+    return server, {"bridge_port": port, "token_file": str(token_file)}, calls
 
 
-def test_wait_for_inspector_needs_the_page_to_be_listed() -> None:
-    no_page = _http_server(b"<html>Inspectable targets</html>")
-    with_page = _http_server(b"<html>/socket/1/1/WebPage</html>")
+def test_wait_for_page_is_true_once_the_page_reports_ready(tmp_path: Path) -> None:
+    class NotYet(Exception):
+        code = "UI_ERROR"
+
+    server, manifest, calls = _manifest_with_ui(tmp_path, [NotYet("sin ventana"), False, True])
     try:
-        assert wait_for_inspector(no_page.server_address[1], timeout=0.6) is False
-        assert wait_for_inspector(with_page.server_address[1], timeout=2.0) is True
+        assert wait_for_page(manifest, timeout=5.0, interval=0.01) is True
+        assert calls["n"] == 3
     finally:
-        no_page.shutdown()
-        with_page.shutdown()
+        server.stop()
+
+
+def test_wait_for_page_is_false_when_the_page_never_loads(tmp_path: Path) -> None:
+    server, manifest, _ = _manifest_with_ui(tmp_path, [False])
+    try:
+        assert wait_for_page(manifest, timeout=0.4, interval=0.05) is False
+    finally:
+        server.stop()
+
+
+def test_wait_for_page_is_false_when_the_bridge_is_down() -> None:
+    assert wait_for_page({"bridge_port": 9, "token_file": "/no/existe"}, timeout=0.3, interval=0.05) is False
 
 
 def test_the_sandbox_caps_the_window_memory_below_the_default_hard_limit(sandbox: Sandbox) -> None:

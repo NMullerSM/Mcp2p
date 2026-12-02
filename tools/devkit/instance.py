@@ -109,18 +109,27 @@ def _bridge_answers(manifest: Dict[str, Any]) -> bool:
         return False
 
 
-def wait_for_inspector(port: int, timeout: float = 30.0) -> bool:
-    """El inspector de WebKit solo escucha cuando la ventana ya abrio la pagina: esperar a que liste el WebPage."""
+_PAGE_READY_JS = "document.readyState === 'complete' && document.title.length > 0"
+
+
+def wait_for_page(manifest: Dict[str, Any], timeout: float = 30.0, interval: float = 0.3) -> bool:
+    """El puente arranca ANTES que la ventana: esperar a que la pagina exista y haya cargado (por `ui.eval`, autenticado)."""
+    from tools.devkit.bridge_client import BridgeClient, BridgeError
+
     deadline = time.time() + timeout
-    while time.time() < deadline:
+    try:
+        client = BridgeClient(manifest, timeout=10.0)
+    except (OSError, KeyError, ValueError):
+        return False
+    while True:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{int(port)}/", timeout=2) as response:
-                if "/socket/" in response.read().decode("utf-8", errors="replace"):
-                    return True
-        except OSError:
-            pass
-        time.sleep(0.2)
-    return False
+            if client.rpc("ui.eval", expression=_PAGE_READY_JS, timeout=3.0):
+                return True
+        except BridgeError:
+            pass  # sin ventana todavia, pagina cargando o el puente aun no responde
+        if time.time() >= deadline:
+            return False
+        time.sleep(interval)
 
 
 def start_instance(*, python: str = sys.executable, timeout: float = 90.0, sandbox: Optional[Sandbox] = None) -> DevInstance:
@@ -145,8 +154,8 @@ def start_instance(*, python: str = sys.executable, timeout: float = 90.0, sandb
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             except ValueError:
                 manifest = {}
-            if manifest and _bridge_answers(manifest) and wait_for_inspector(
-                sb.ports["inspector"], timeout=max(1.0, deadline - time.time())
+            if manifest and _bridge_answers(manifest) and wait_for_page(
+                manifest, timeout=max(1.0, deadline - time.time())
             ):
                 instance.manifest = manifest
                 return instance
