@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { resetPaneSessionMemory } from './terminalModel';
 import { recentTrail, resetTrail } from '../../diagnosticsTrail';
+import { Terminal } from './xtermTestDouble';
 import { installResizeObserverDouble, makeMatrixApi, renderMatrix, resetTerminalTestState } from './terminalTestKit';
 
 vi.mock('@xterm/xterm', () => import('./xtermTestDouble'));
@@ -59,7 +60,21 @@ describe('rastro de la interaccion con un panel (hipotesis del cuelgue con OpenC
     ]);
     expect(events[0]).toMatchObject({ pane: 'pane_1', cli: 'claude' });
     expect('mouse' in events[0]).toBe(true);
+    expect('modes' in events[0]).toBe(true);
     expect(events.find((e) => e.kind === 'pane.mousemove').n).toBe(2);
+  });
+
+  it('los eventos de interaccion llevan los modos DEC que la TUI del panel tiene activos', async () => {
+    renderMatrix(makeMatrixApi());
+    await advance(1);
+    fireEvent.click(screen.getByTestId('cli-open-claude'));
+    await advance(1);
+    const host = screen.getByTestId('terminal-pane-pane_1').querySelector('.mcp-xterm-host');
+    const term = Terminal.instances[Terminal.instances.length - 1];
+    term.csiHandlers['?h'].forEach((h) => h([1004, 1003, 2004]));
+    resetTrail();
+    fireEvent.pointerDown(host);
+    expect(recentTrail().find((e) => e.kind === 'pane.pointerdown').modes).toBe('1003,1004,2004');
   });
 
   it('cada ajuste de tamano deja un rastro con lo propuesto por fit y el tamano que tiene la terminal', async () => {

@@ -75,8 +75,26 @@ describe('diagnóstico de terminales', () => {
     }
   });
 
-  it('sin la bandera no se registra ningun filtro de raton', () => {
+  it('sin la bandera nada se descarta: el observador de modos deja pasar todo a xterm', () => {
     const entry = acquireTerminal('pane_4', { sessionId: 's1' });
-    expect(entry.term.csiHandlers['?h']).toBeUndefined();
+    entry.term.csiHandlers['?h'].forEach((handler) => {
+      expect(handler([1003])).toBe(false);
+      expect(handler([1004, 2004])).toBe(false);
+    });
+  });
+
+  it('recuerda que modos DEC privados pide la TUI de cada panel (foco, pegado, raton, pantalla alterna) y deja rastro de cada cambio', () => {
+    resetTrail();
+    const entry = acquireTerminal('pane_5', { sessionId: 's1' });
+    const set = (...modes) => entry.term.csiHandlers['?h'].forEach((h) => h(modes));
+    const reset = (...modes) => entry.term.csiHandlers['?l'].forEach((h) => h(modes));
+    set(1049);
+    set(1004, 2004);
+    set([1003]);
+    expect(Array.from(entry.modes).sort((a, b) => a - b)).toEqual([1003, 1004, 1049, 2004]);
+    reset(1003, 25);
+    expect(Array.from(entry.modes).sort((a, b) => a - b)).toEqual([1004, 1049, 2004]);
+    const crumbs = recentTrail().filter((e) => e.kind === 'term.mode' && e.pane === 'pane_5');
+    expect(crumbs.map((e) => `${e.mode}:${e.on}`)).toEqual(['1049:1', '1004:1', '2004:1', '1003:1', '1003:0', '25:0']);
   });
 });
