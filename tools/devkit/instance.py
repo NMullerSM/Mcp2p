@@ -109,6 +109,20 @@ def _bridge_answers(manifest: Dict[str, Any]) -> bool:
         return False
 
 
+def wait_for_inspector(port: int, timeout: float = 30.0) -> bool:
+    """El inspector de WebKit solo escucha cuando la ventana ya abrio la pagina: esperar a que liste el WebPage."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{int(port)}/", timeout=2) as response:
+                if "/socket/" in response.read().decode("utf-8", errors="replace"):
+                    return True
+        except OSError:
+            pass
+        time.sleep(0.2)
+    return False
+
+
 def start_instance(*, python: str = sys.executable, timeout: float = 90.0, sandbox: Optional[Sandbox] = None) -> DevInstance:
     """Crea el sandbox, lanza `src/app/main.py` aislado y espera a que el puente de desarrollo responda."""
     ensure_frontend_built()
@@ -131,7 +145,9 @@ def start_instance(*, python: str = sys.executable, timeout: float = 90.0, sandb
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             except ValueError:
                 manifest = {}
-            if manifest and _bridge_answers(manifest):
+            if manifest and _bridge_answers(manifest) and wait_for_inspector(
+                sb.ports["inspector"], timeout=max(1.0, deadline - time.time())
+            ):
                 instance.manifest = manifest
                 return instance
         time.sleep(0.3)
